@@ -96,6 +96,60 @@ export default function DetectionOverlay({ cameraId, analysesPerSecond }: { came
           </g>
         )
       })}
+      {data.vehicles?.map((v, i) => {
+        const [x0, y0, x1, y1] = v.box
+        return (
+          <g key={`v${i}`} data-testid="detection-vehicle" data-kind={v.kind ?? ''}>
+            <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="none" stroke={GOLD} strokeWidth={stroke} rx={stroke * 2} />
+            {/* Its type when labelled ("TANKER 98%"; at a hopper bay the visit's vote, no %), else just TRUCK. */}
+            <Label x={x0} y={y0 + font + 9} font={font * 0.8} colour={GOLD}
+              text={v.kind_label ? `${v.kind_label.toUpperCase()}${v.kind_score ? ` ${Math.round(v.kind_score * 100)}%` : ''}` : v.label.toUpperCase()} />
+          </g>
+        )
+      })}
+      {data.doors?.map((d) => {
+        // Bus door: the counting line across the doorway, and how many crossed it each way.
+        const [lx0, ly, lx1] = d.line
+        const y = ly * data.height
+        const parts = [d.counts_in ? `IN ${d.boarded}` : null, d.counts_out ? `OUT ${d.alighted}` : null].filter(Boolean)
+        const text = `${d.name}: ${parts.join(' · ')}`
+        return (
+          <g key={`door-${d.zone_id}`} data-testid="detection-door" data-boarded={d.boarded} data-alighted={d.alighted}>
+            <line x1={lx0 * data.width} y1={y} x2={lx1 * data.width} y2={y} stroke={LIME} strokeWidth={stroke * 1.5} strokeDasharray={`${stroke * 3} ${stroke * 2}`} />
+            <Label x={lx0 * data.width} y={Math.max(font + 6, y - 6)} text={text} font={font} colour={LIME} />
+          </g>
+        )
+      })}
+      {data.driver?.box && data.driver.state !== 'awake' && (() => {
+        // Drowsiness signs on the driver (bus fleet): red while eyes are closed, amber for a yawn or head down.
+        const d = data.driver
+        const [x0, , , y1] = d.box!
+        const text =
+          d.state === 'eyes_closed' ? `EYES CLOSED ${d.seconds.toFixed(1)}s`
+          : d.state === 'yawning' ? 'YAWNING'
+          : d.state === 'head_down' ? 'HEAD DOWN'
+          : 'Face: unobservable'
+        const colour = d.state === 'eyes_closed' ? RED : d.state === 'unobservable' ? GREY : AMBER
+        return (
+          <g data-testid="detection-driver" data-state={d.state}>
+            <Label x={x0} y={Math.max(font + 6, y1 - 8)} text={text} font={font} colour={colour} />
+          </g>
+        )
+      })()}
+      {data.bays?.map((b) => {
+        // Empty -> truck in the bay (timer to the unload time) -> counted (lime) until it drives off.
+        const text =
+          b.state === 'empty' ? `${b.name}: empty · ${b.total} unloaded`
+          : b.state === 'truck' ? `${b.name}: truck ${mmss(b.still_s)} / ${mmss(b.unload_min_s)}${b.seen ? '' : ' (hidden)'}`
+          : `${b.name}: UNLOADING ${mmss(b.seconds)} · #${b.total}${b.kind_label ? ` · ${b.kind_label}` : ''}`
+        const colour = b.state === 'truck' ? AMBER : LIME
+        const width = text.length * font * 0.58 + 10
+        return (
+          <g key={`bay-${b.zone_id}`} data-testid="detection-bay" data-state={b.state} data-total={b.total}>
+            <Label x={Math.max(0, Math.min(b.anchor[0] * data.width - width / 2, data.width - width))} y={Math.max(font + 6, b.anchor[1] * data.height - 4)} text={text} font={font} colour={colour} />
+          </g>
+        )
+      })}
       {data.zone_states?.map((z) => {
         const text =
           z.state === 'problem' ? `${z.label.toUpperCase()} ${mmss(z.seconds)}` : z.state === 'clear' ? `${z.name}: clear` : `${z.name}: checking…`
@@ -137,11 +191,18 @@ export default function DetectionOverlay({ cameraId, analysesPerSecond }: { came
         const colour = missing.length ? RED : LIME
         const [x0, y0, x1, y1] = p.box
         const labels = missing.length ? missing.map((k) => missingLabel(industry, k)) : ['OK']
+        // Checks the pack wants reported when they can't be judged (seat belt hidden): grey, after the others.
+        const unobservable = (industry?.ppe_checks ?? [])
+          .filter((c) => c.show_unobservable && p.checks[c.key]?.state === 'unknown')
+          .map((c) => `${c.item}: unobservable`)
         return (
-          <g key={i} data-testid="detection-person" data-violations={missing.join(',')}>
+          <g key={i} data-testid="detection-person" data-violations={missing.join(',')} data-unobservable={unobservable.join(',')}>
             <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="none" stroke={colour} strokeWidth={stroke} rx={stroke * 2} />
             {labels.map((text, j) => (
               <Label key={text} x={x0} y={y0 + (j + 1) * (font + 6) + 3} text={text} font={font} colour={colour} />
+            ))}
+            {unobservable.map((text, j) => (
+              <Label key={text} x={x0} y={y0 + (labels.length + j + 1) * (font + 6) + 3} text={text} font={font} colour={GREY} />
             ))}
           </g>
         )

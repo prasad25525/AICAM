@@ -90,9 +90,9 @@ export default function CamerasPage() {
   const [tuning, setTuning] = useState<Camera | null>(null)
   const configs = useDetectionConfigs()
   const { data: industry } = useIndustry()
-  const allChecks = [...(industry?.ppe_checks ?? []), ...(industry?.zone_rules ?? [])].map((c) => c.key)
+  const defaultChecks = [...(industry?.ppe_checks ?? []), ...(industry?.zone_rules ?? []).filter((r) => r.on_by_default)].map((c) => c.key)
   const configFor = (id: number): DetectionConfig =>
-    configs.data?.find((c) => c.camera_id === id) ?? { camera_id: id, checks: allChecks, ...DEFAULT_DETECTION }
+    configs.data?.find((c) => c.camera_id === id) ?? { camera_id: id, checks: defaultChecks, ...DEFAULT_DETECTION }
 
   const enabledCount = cameras?.filter((c) => c.enabled).length ?? 0
   const onlineCount = cameras?.filter((c) => c.enabled && c.status?.state === 'online').length ?? 0

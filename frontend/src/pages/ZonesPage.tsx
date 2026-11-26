@@ -36,7 +36,7 @@ function ZoneFields({ name, type, onName, onType }: { name: string; type: ZoneTy
     <>
       <label className="block">
         <span className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-gold-300">Zone name</span>
-        <input className={inputBase} value={name} onChange={(e) => onName(e.target.value)} placeholder={industry?.key === 'cement' ? 'e.g. Kiln area' : 'e.g. Hand-wash sink'} maxLength={100} required autoFocus />
+        <input className={inputBase} value={name} onChange={(e) => onName(e.target.value)} placeholder={industry?.key === 'cement' ? 'e.g. Kiln area' : industry?.key === 'bus' ? 'e.g. Front door' : 'e.g. Hand-wash sink'} maxLength={100} required autoFocus />
       </label>
       <label className="block">
         <span className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-gold-300">Zone type</span>

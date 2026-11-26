@@ -1,16 +1,19 @@
 """PPE engine: YOLO11-pose finds people and body parts, SigLIP 2 answers "is this item worn?" per region."""
 
+import threading
 import time
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from app.detection.regions import regions_for
+from app.detection.drowsiness import FaceSignals
+from app.detection.regions import head_square, regions_for
 from app.detection.types import Analysis, CheckResult, PersonResult, state_from_probability
+from app.detection.vehicles import Vehicle
 from app.detection.zone_rules import TableObject
 from app.detection.zones import ZoneShape, point_in_zone
-from app.industries import ALL_PPE_CHECKS, ALL_ZONE_RULES
+from app.industries import ALL_PPE_CHECKS, ALL_ZONE_RULES, VEHICLE_TYPES
 
 MAX_PERSONS = 6
 PERSON_CONF = 0.4
@@ -21,6 +24,26 @@ TABLEWARE = ["plate", "bowl", "cup", "glass", "bottle", "spoon", "fork"]
 TABLEWARE_WEIGHTS = "yolov8s-worldv2.pt"
 TABLEWARE_BAKED = "yolov8s-worldv2-tableware.pt"  # the same model with TABLEWARE built in (no CLIP needed to load)
 CROP_MARGIN = 0.08  # widen each table crop a little so items on the edge aren't cut
+# Trucks (hopper unloading count): a standard COCO model, which has a "truck" class. Small, not nano:
+# trucks are big, but often half hidden by dust or the hopper wall. AI-made lorries are sometimes
+# called "bus", so both count as a truck.
+VEHICLE_WEIGHTS = "yolo11s.pt"
+VEHICLE_CLASSES = {"truck", "bus"}
+VEHICLE_CONF = 0.35
+# Truck types are only judged on a truck wholly in the picture: half a tanker or mixer entering the
+# view looks like a tipper (demo videos: 97% right when whole, 76-94% when cut by the edge).
+EDGE_MARGIN = 0.01  # of the picture width
+VEHICLE_CROP_MARGIN = 0.05
+# Passenger counting at bus doors: a small person detector on every video frame of a door camera.
+PEOPLE_WEIGHTS = "yolo11n.pt"
+PEOPLE_CONF = 0.4
+# Drowsiness: Google's MediaPipe face landmarker (download_models.py), on the head crop scaled to this width.
+FACE_MODEL = "face_landmarker.task"
+FACE_CROP_PX = 384
+
+
+def cut_by_edge(box, width: int) -> bool:
+    return box[0] <= EDGE_MARGIN * width or box[2] >= (1 - EDGE_MARGIN) * width
 
 # For each check: prompts describing the item worn vs. not worn (from the industry packs). The
 # best-matching prompt on each side is compared, giving P(item present) = sigmoid(best_worn - best_not_worn).
@@ -63,6 +86,10 @@ class PPEEngine:
         self.pose.to(self.device)
         self._models_dir = models_dir
         self._objects = None  # tableware detector, loaded the first time a table rule needs it
+        self._vehicles = None  # truck detector, loaded the first time a truck rule needs it
+        self._faces = None  # face landmark model (MediaPipe), loaded the first time the drowsiness rule needs it
+        self._people = None  # person detector for door counting; called from the stream threads, hence the lock
+        self._people_lock = threading.Lock()
 
         siglip_dir = models_dir / "hf" / "siglip2-base-patch16-224"
         self.processor = AutoProcessor.from_pretrained(siglip_dir)
@@ -82,6 +109,10 @@ class PPEEngine:
                 zone_texts += list(rule.look_for) + list(rule.normal)
         self._text = self._embed_texts(texts)
         self._zone_text = self._embed_texts(zone_texts) if zone_texts else None
+        # Vehicle types: every prompt, and which type it belongs to.
+        self._vehicle_kinds = list(VEHICLE_TYPES)
+        self._vehicle_owner = np.array([self._vehicle_kinds.index(t.key) for t in VEHICLE_TYPES.values() for _ in t.prompts])
+        self._vehicle_text = self._embed_texts([p for t in VEHICLE_TYPES.values() for p in t.prompts]) if VEHICLE_TYPES else None
         self._scale = float(self.siglip.logit_scale.exp())  # SigLIP's learned temperature
 
         self.analyze(np.zeros((240, 320, 3), np.uint8), list(PROMPTS), 0.6, 0.3)  # warm-up (first CUDA call is slow)
@@ -137,7 +168,7 @@ class PPEEngine:
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             for idx in order:
                 box = tuple(int(v) for v in boxes[idx])
-                person = PersonResult(box=box, score=float(scores[idx]), checks={})
+                person = PersonResult(box=box, score=float(scores[idx]), checks={}, head=head_square(kps[idx], box, width, height))
                 regions = regions_for(kps[idx], box, width, height)
                 for check in checks:
                     if check not in PROMPTS:
@@ -208,6 +239,91 @@ class PPEEngine:
                     found.append(TableObject(label=TABLEWARE[int(c)], box=box))
         return found
 
+    def detect_vehicles(self, frame: np.ndarray) -> list[Vehicle]:
+        """Trucks anywhere in the picture (the bays decide which ones matter)."""
+        if self._vehicles is None:
+            from ultralytics import YOLO
+
+            model = YOLO(str(self._models_dir / "ultralytics" / VEHICLE_WEIGHTS))
+            model.to(self.device)
+            self._vehicles = model
+        model = self._vehicles
+        wanted = [i for i, n in model.names.items() if n in VEHICLE_CLASSES]
+        r = model.predict(frame, conf=VEHICLE_CONF, classes=wanted, agnostic_nms=True, verbose=False, device=self.device)[0]
+        return [
+            Vehicle("truck", tuple(int(v) for v in b), float(c))
+            for b, c in zip(r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy())
+        ]
+
+    def detect_people(self, frame: np.ndarray) -> list[tuple[int, int, int, int]]:
+        """People in the picture (boxes), fast: for counting passengers through a door on every frame."""
+        with self._people_lock:
+            if self._people is None:
+                from ultralytics import YOLO
+
+                model = YOLO(str(self._models_dir / "ultralytics" / PEOPLE_WEIGHTS))
+                model.to(self.device)
+                self._people = model
+            r = self._people.predict(frame, conf=PEOPLE_CONF, classes=[0], verbose=False, device=self.device)[0]
+        return [tuple(int(v) for v in b) for b in r.boxes.xyxy.cpu().numpy()]
+
+    def face_signals(self, frame: np.ndarray, person: PersonResult) -> FaceSignals | None:
+        """Eye closure, mouth opening and head angle of this person, or None when no face is found. Runs
+        MediaPipe's face landmarker on a close crop of the head (blendshapes eyeBlink / jawOpen, and the
+        pitch of the face's transformation matrix)."""
+        if person.head is None:
+            return None
+        import math
+
+        import mediapipe as mp
+
+        if self._faces is None:
+            from mediapipe.tasks import python as mpt
+            from mediapipe.tasks.python import vision
+
+            self._faces = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
+                base_options=mpt.BaseOptions(model_asset_path=str(self._models_dir / "mediapipe" / FACE_MODEL)),
+                output_face_blendshapes=True, output_facial_transformation_matrixes=True, num_faces=1,
+            ))
+        x0, y0, x1, y1 = person.head
+        crop = cv2.resize(frame[y0:y1, x0:x1], (FACE_CROP_PX, max(1, int(FACE_CROP_PX * (y1 - y0) / max(1, x1 - x0)))))
+        result = self._faces.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))))
+        if not result.face_blendshapes:
+            return None
+        b = {c.category_name: c.score for c in result.face_blendshapes[0]}
+        m = np.asarray(result.facial_transformation_matrixes[0])
+        return FaceSignals(
+            eyes_closed=(b["eyeBlinkLeft"] + b["eyeBlinkRight"]) / 2,
+            jaw_open=b["jawOpen"],
+            pitch=math.degrees(math.atan2(-m[1, 2], m[2, 2])),
+        )
+
+    def classify_vehicles(self, frame: np.ndarray, vehicles: list[Vehicle]) -> None:
+        """Set each vehicle's type (kind, kind_score): its crop against every type's prompts, the best
+        prompt per type, softmax across types. Vehicles cut by the picture's edge stay unlabelled."""
+        height, width = frame.shape[:2]
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        todo, crops = [], []
+        for v in vehicles:
+            x0, y0, x1, y1 = v.box
+            if self._vehicle_text is None or cut_by_edge(v.box, width) or x1 - x0 < 16 or y1 - y0 < 16:
+                continue
+            mx, my = int((x1 - x0) * VEHICLE_CROP_MARGIN), int((y1 - y0) * VEHICLE_CROP_MARGIN)
+            crops.append(rgb[max(0, y0 - my):min(height, y1 + my), max(0, x0 - mx):min(width, x1 + mx)])
+            todo.append(v)
+        if not crops:
+            return
+        with self._torch.no_grad():
+            emb = self.siglip.get_image_features(**self.processor(images=crops, return_tensors="pt").to(self.device))
+            emb = getattr(emb, "pooler_output", emb)
+            emb = emb / emb.norm(dim=-1, keepdim=True)
+            sims = (emb @ self._vehicle_text.T).float().cpu().numpy()
+        for v, row in zip(todo, sims):
+            per_kind = np.array([row[self._vehicle_owner == k].max() for k in range(len(self._vehicle_kinds))]) * self._scale
+            p = np.exp(per_kind - per_kind.max())
+            p /= p.sum()
+            v.kind, v.kind_score = self._vehicle_kinds[int(p.argmax())], float(p.max())
+
 
 class FakeEngine:
     """Scripted results for tests and demos: one person in the middle of the frame; the configured
@@ -228,6 +344,37 @@ class FakeEngine:
 
         return [0.95 if key in settings.fake_zone_hits else 0.05 for key, _ in items]
 
+    def detect_vehicles(self, frame: np.ndarray) -> list[Vehicle]:
+        """The trucks in AICAM_FAKE_VEHICLES (read on every call, so a test can drive them in and out).
+        An optional fifth value is the truck's type, e.g. [0.4, 0.3, 0.8, 0.9, "tanker"]."""
+        from app.config import settings
+
+        h, w = frame.shape[:2]
+        return [Vehicle("truck", (int(v[0] * w), int(v[1] * h), int(v[2] * w), int(v[3] * h)), 0.9,
+                        str(v[4]) if len(v) > 4 else None, 0.9 if len(v) > 4 else 0.0)
+                for v in settings.fake_vehicles]
+
+    def detect_people(self, frame: np.ndarray) -> list[tuple[int, int, int, int]]:
+        """AICAM_FAKE_PEOPLE: boxes as fractions (read on every call, so a test can walk someone through a door)."""
+        from app.config import settings
+
+        h, w = frame.shape[:2]
+        return [(int(b[0] * w), int(b[1] * h), int(b[2] * w), int(b[3] * h)) for b in settings.fake_people]
+
+    def face_signals(self, frame: np.ndarray, person: PersonResult) -> FaceSignals | None:
+        """AICAM_FAKE_FACE: {"eyes_closed": .., "jaw_open": .., "pitch": ..} (read on every call, so a test can
+        close the driver's eyes); unset = no face found."""
+        from app.config import settings
+
+        f = settings.fake_face
+        return FaceSignals(f.get("eyes_closed", 0.1), f.get("jaw_open", 0.0), f.get("pitch", 0.0)) if f else None
+
+    def classify_vehicles(self, frame: np.ndarray, vehicles: list[Vehicle]) -> None:
+        """Types come with the fake trucks (see detect_vehicles); like the real engine, none at the edge."""
+        for v in vehicles:
+            if cut_by_edge(v.box, frame.shape[1]):
+                v.kind, v.kind_score = None, 0.0
+
     def detect_objects(self, frame: np.ndarray, zones: list[ZoneShape]) -> list[TableObject]:
         """The configured objects that lie inside the given zones (like the real engine)."""
         h, w = frame.shape[:2]
@@ -245,7 +392,7 @@ class FakeEngine:
         else:
             box = (w // 4, h // 8, 3 * w // 4, h - 1)
         head = (3 * w // 8, h // 8, 5 * w // 8, h // 3)
-        person = PersonResult(box=box, score=0.9, checks={})
+        person = PersonResult(box=box, score=0.9, checks={}, head=head)
         for check in checks:
             p = 0.05 if check in self.violations else 0.95
             person.checks[check] = CheckResult(state=state_from_probability(p, present_th, absent_th), p_present=p, regions=[head])

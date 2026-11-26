@@ -54,7 +54,7 @@ def test_default_config_is_off(client, auth, cam):
         "camera_id": cam["id"], "enabled": False,
         "checks": ["no_hair_cover", "no_mask", "no_gloves", "no_apron", "handwash_skipped", "handwash_short", "table_not_cleared"],
         "min_duration_s": 5.0, "cooldown_s": 120.0, "interval_s": 0.5,
-        "handwash_min_s": 20.0, "wash_valid_min": 30.0, "table_clear_min": 10.0,
+        "handwash_min_s": 20.0, "wash_valid_min": 30.0, "table_clear_min": 10.0, "unload_min_s": 30.0,
     }
     assert [c["camera_id"] for c in client.get("/api/detection/configs", headers=auth).json()] == [cam["id"]]
 

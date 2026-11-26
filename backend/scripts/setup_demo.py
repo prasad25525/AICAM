@@ -7,6 +7,11 @@ Needs the backend running (python main.py). From the backend folder:
     .\.venv\Scripts\python.exe scripts\setup_demo.py --off         # stop detection on demo cameras (frees the GPU)
     .\.venv\Scripts\python.exe scripts\setup_demo.py --remove      # delete the demo cameras (their events are kept)
     .\.venv\Scripts\python.exe scripts\setup_demo.py --industry cement   # the cement plant demo (any option above works too)
+    .\.venv\Scripts\python.exe scripts\setup_demo.py --industry cement --only 13,15,16,17,18   # detection on these only
+    .\.venv\Scripts\python.exe scripts\setup_demo.py --industry bus     # the bus fleet demo (door and driver cameras)
+
+A laptop handles about 8 demo cameras with detection at once (decoding the videos fills the CPU); use --only
+to present a few (e.g. the truck cameras): the others are still set up, with detection off.
 
 Safe to run again: existing demo cameras are updated, not duplicated. Your other cameras are not touched.
 """
@@ -27,7 +32,8 @@ TABLE = {"name": "Table 1", "zone_type": "dining_table", "polygon": [[0.36, 0.44
 
 # Demo timings: alerts come quickly, and the same alert repeats at most every 2 minutes per camera
 # (the videos loop every 10 s, so shorter would flood the Events page during a presentation).
-DEMO_TIMING = {"min_duration_s": 3, "cooldown_s": 120, "interval_s": 1.0, "handwash_min_s": 20, "wash_valid_min": 30, "table_clear_min": 0.5}
+DEMO_TIMING = {"min_duration_s": 3, "cooldown_s": 120, "interval_s": 1.0, "handwash_min_s": 20, "wash_valid_min": 30, "table_clear_min": 0.5,
+               "unload_min_s": 4}  # the demo truck stands at the hopper for a few seconds, not minutes
 
 DEMOS = [
     # file, camera name, area, zones, checks. The apron check is off where the white apron over
@@ -54,6 +60,16 @@ BELT_FLOOR = {"name": "Floor under conveyor", "zone_type": "conveyor_floor",
 # just before the worker lifts each bag off (5 bags counted per 10-second loop).
 LOADER_BELT = {"name": "Loader belt", "zone_type": "packing_line",
                "polygon": [[0.0, 0.30], [0.85, 0.30], [0.85, 0.50], [0.0, 0.50]]}
+# The apron in front of the hopper in video 13, where the tipper's wheels stand while it tips (bottom-centre
+# x 0.66-0.71, y 0.79), down to the bottom of the picture so the box the detector draws around truck + dust
+# cloud (bottom-centre 0.48, 0.96) is inside too. Its right edge (0.76) is passed early as the truck drives
+# off, so it is out of the bay before the clip loops. Replayed with the real detections: 6 of 6 loops
+# counted at 0.5 and 1 s per analysis (at 1.5-2 s one loop is sometimes missed: the looped truck is
+# back after only 2 s, which a real next truck never is).
+# Video 14 (a truck driving past) shows another hopper from another angle; the same zone lies across the
+# truck's path there (its wheels are in it for about 3.5 s), so it shows that driving through isn't counted.
+HOPPER_BAY = {"name": "Hopper 1", "zone_type": "hopper_bay",
+              "polygon": [[0.35, 0.70], [0.76, 0.70], [0.76, 1.0], [0.35, 1.0]]}
 CEMENT_DEMOS = [
     ("01_ppe_compliant.mp4", "Cement 1 · PPE compliant", "production", [], CEMENT_PPE),
     ("02_no_ppe_worker.mp4", "Cement 2 · No helmet or vest", "production", [], CEMENT_PPE),
@@ -62,9 +78,36 @@ CEMENT_DEMOS = [
     ("05_conveyor_spillage.mp4", "Cement 5 · Conveyor spillage", "production", [BELT_FLOOR], ["conveyor_spillage"]),
     ("06_conveyor_normal.mp4", "Cement 6 · Conveyor normal", "production", [BELT_FLOOR], ["conveyor_spillage"]),
     ("07_bag_counting.mp4", "Cement 7 · Bag counting", "packing", [LOADER_BELT], ["bag_count"]),
+    ("13_truck_unloading.mp4", "Cement 13 · Truck unloading", "yard", [HOPPER_BAY], ["truck_unload", "truck_types"]),
+    ("14_truck_passing.mp4", "Cement 14 · Truck passing", "yard", [HOPPER_BAY], ["truck_unload", "truck_types"]),
+    # Truck types: one type per video, driving across the yard road (no zone needed).
+    ("15_bulk_tanker.mp4", "Cement 15 · Bulk tanker", "yard", [], ["truck_types"]),
+    ("16_transit_mixer.mp4", "Cement 16 · Transit mixer", "yard", [], ["truck_types"]),
+    ("17_flatbed_bags.mp4", "Cement 17 · Flatbed with bags", "yard", [], ["truck_types"]),
+    ("18_wheel_loader.mp4", "Cement 18 · Wheel loader", "yard", [], ["truck_types"]),
 ]
+# Phase 2 videos: set up when present, skipped (with a note) until they are added.
+OPTIONAL = {"13_truck_unloading.mp4", "14_truck_passing.mp4", "15_bulk_tanker.mp4", "16_transit_mixer.mp4",
+            "17_flatbed_bags.mp4", "18_wheel_loader.mp4"}
 
-INDUSTRY_DEMOS = {"restaurant": (DATA / "demo", DEMOS), "cement": (DATA / "demo_cement", CEMENT_DEMOS)}
+# Bus fleet: door cameras (passengers boarding / getting off) and driver cameras (seat belt, phone use, drowsiness).
+BUS_DRIVER = ["no_seatbelt", "driver_phone", "drowsiness"]
+# The front door seen from inside: the doorway and its steps. Its counting line (half way down, at y = 0.7)
+# lies between where people stand outside (box centre about 0.6) and where they are once on board (0.85+).
+# Replayed with the real detections at 12 frames a second: 01 = 3 boarding + 1 getting off, 02 = 3 getting off.
+DOORWAY = {"name": "Front door", "zone_type": "doorway", "polygon": [[0.2, 0.4], [0.75, 0.4], [0.75, 1.0], [0.2, 1.0]]}
+BUS_DOOR = ["passengers_in", "passengers_out"]
+BUS_DEMOS = [
+    ("01_boarding.mp4", "Bus 1 · Door: boarding", "doors", [DOORWAY], BUS_DOOR),
+    ("02_alighting.mp4", "Bus 2 · Door: getting off", "doors", [DOORWAY], BUS_DOOR),
+    ("03_driver_phone.mp4", "Bus 3 · Driver: phone", "cab", [], BUS_DRIVER),
+    ("04_driver_no_seatbelt.mp4", "Bus 4 · Driver: no seat belt", "cab", [], BUS_DRIVER),
+    ("05_driver_drowsy.mp4", "Bus 5 · Driver: drowsy", "cab", [], BUS_DRIVER),
+    ("06_driver_normal.mp4", "Bus 6 · Driver: normal", "cab", [], BUS_DRIVER),
+]
+BUS_OPTIONAL = {"06_driver_normal.mp4"}
+
+INDUSTRY_DEMOS = {"restaurant": (DATA / "demo", DEMOS), "cement": (DATA / "demo_cement", CEMENT_DEMOS), "bus": (DATA / "demo_bus", BUS_DEMOS)}
 
 
 LITE_SIZE = (1280, 720)
@@ -113,8 +156,10 @@ def main() -> None:
     ap.add_argument("--remove", action="store_true", help="delete the demo cameras")
     ap.add_argument("--full", action="store_true", help="use the original full-size videos (needs a strong CPU)")
     ap.add_argument("--industry", choices=list(INDUSTRY_DEMOS), default="restaurant", help="which demo to set up")
+    ap.add_argument("--only", help="detection only on these demo videos, by number, e.g. 13,15,16 (the others: off)")
     args = ap.parse_args()
     demo_dir, demos = INDUSTRY_DEMOS[args.industry]
+    only = {n.strip().zfill(2) for n in args.only.split(",")} if args.only else None
 
     api = httpx.Client(base_url=f"{args.url}/api", timeout=60)
     try:
@@ -144,10 +189,14 @@ def main() -> None:
         return
 
     missing = [f for f, *_ in demos if not (demo_dir / f).is_file()]
+    if required := [f for f in missing if f not in OPTIONAL | BUS_OPTIONAL]:
+        sys.exit(f"Missing videos in {demo_dir}: {', '.join(required)}")
     if missing:
-        sys.exit(f"Missing videos in {demo_dir}: {', '.join(missing)}")
+        print(f"Skipped (video not added yet): {', '.join(missing)}\n")
 
     for file, name, area, zones, checks in demos:
+        if file in missing:
+            continue
         source = demo_dir / file if args.full else make_lite(demo_dir / file)
         body = {"name": name, "area": area, "source_url": str(source), "location": "Demo video", "enabled": True}
         if name in cameras:
@@ -167,9 +216,16 @@ def main() -> None:
             if ids:
                 api.post("/events/bulk-delete", json={"ids": ids}).raise_for_status()
 
-        api.put(f"/detection/cameras/{cid}/config", json={"enabled": bool(checks), "checks": checks, **DEMO_TIMING}).raise_for_status()
-        print(f"Ready: {name:30s} zones: {', '.join(z['name'] for z in zones) or '-':22s} checks: {', '.join(checks)}")
+        # Label-only cameras (truck types) every 2 s: labels don't need more, and the laptop's few analyses
+        # a second are better spent on the cameras that count (a missed analysis can be a missed truck).
+        timing = {**DEMO_TIMING, "interval_s": 2.0} if checks == ["truck_types"] else DEMO_TIMING
+        on = bool(checks) and (only is None or file[:2] in only)
+        api.put(f"/detection/cameras/{cid}/config", json={"enabled": on, "checks": checks, **timing}).raise_for_status()
+        print(f"Ready: {name:30s} zones: {', '.join(z['name'] for z in zones) or '-':22s} checks: {', '.join(checks)}{'' if on else '  (detection off)'}")
 
+    detecting = sum(1 for f, *_ in demos if f not in missing and (only is None or f[:2] in only))
+    if detecting > 8:
+        print(f"\nNote: {detecting} cameras with detection is more than a laptop keeps up with; try --only (see --help).")
     print("\nOpen http://127.0.0.1:5173/live — the models load in ~15-30 s the first time, then boxes and alerts appear.")
     print("Tip: on a GTX 1650 laptop the 6 cameras share one GPU and CPU, so each is checked every few seconds;")
     print("     alerts appear 5-10 s after a violation starts. Show fewer cameras (--off, then enable 2-3) for snappier boxes.")

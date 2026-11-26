@@ -33,12 +33,16 @@ export default defineConfig({
         AICAM_DATABASE_URL: `sqlite:///${testDb}`,
         AICAM_DATA_DIR: path.join(os.tmpdir(), `aicam-e2e-data-${Date.now()}`), // event snapshots
         AICAM_STREAM_IDLE_TIMEOUT_S: '2',
-        // Scripted detector: one person, no mask, everything else worn. No GPU needed.
+        // Scripted detector: one person, no mask (restaurant) and no seat belt (bus fleet), everything else worn. No GPU needed.
         AICAM_DETECTION_ENGINE: 'fake',
-        AICAM_FAKE_VIOLATIONS: '["no_mask"]',
+        AICAM_FAKE_VIOLATIONS: '["no_mask", "no_seatbelt"]',
         // A cup at the top-left; only matters when a table rule and a dining-table zone there exist.
         AICAM_FAKE_OBJECTS: '[["cup", 0.1, 0.1, 0.15, 0.15]]',
         AICAM_FAKE_ZONE_HITS: '["conveyor_spillage"]', // the test engine "sees" spillage on conveyor-floor zones
+        // A truck standing at the right of the picture (its wheels at 0.72, 0.9); only looked for by the truck unloading count.
+        AICAM_FAKE_VEHICLES: '[[0.5, 0.35, 0.95, 0.9, "tipper"]]',
+        // A driver whose eyes are closed; only looked at by the drowsiness rule (bus fleet).
+        AICAM_FAKE_FACE: '{"eyes_closed": 0.9, "jaw_open": 0.0, "pitch": 0.0}',
       },
       reuseExistingServer: false,
       timeout: 120_000,

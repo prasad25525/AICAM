@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     fake_person_box: list[float] | None = None  # fake person position [x0, y0, x1, y1] as fractions; None = centre
     fake_objects: list[list] = []  # fake tableware: [[label, x0, y0, x1, y1], ...] as fractions
     fake_zone_hits: list[str] = []  # image zone rules (e.g. "conveyor_spillage") the fake engine sees a problem for
+    fake_people: list[list[float]] = []  # people the fake door counter sees: [[x0, y0, x1, y1], ...] as fractions
+    fake_face: dict[str, float] | None = None  # fake driver's face: {"eyes_closed", "jaw_open", "pitch"}; None = no face
+    fake_vehicles: list[list[float | str]] = []  # fake trucks: [[x0, y0, x1, y1(, type)], ...] as fractions
     present_threshold: float = 0.6  # P(item present) above this = wearing it
     absent_threshold: float = 0.3  # below this = not wearing it; in between = unknown
 

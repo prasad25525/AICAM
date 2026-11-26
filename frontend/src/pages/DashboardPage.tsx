@@ -1,5 +1,5 @@
 import { format, isToday } from 'date-fns'
-import { AlertTriangle, Camera, CircleDashed, CircleOff, Package, ShieldCheck, TrendingDown, TrendingUp, Wifi, WifiOff, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Camera, CircleDashed, CircleOff, LogIn, LogOut, Package, ShieldCheck, TrendingDown, TrendingUp, Truck, Wifi, WifiOff, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -79,12 +79,44 @@ function scoreColor(score: number) {
   return 'text-red-300'
 }
 
+const COUNT_TILES: Record<string, { label: string; icon: LucideIcon }> = {
+  bags: { label: 'Bags counted today', icon: Package },
+  trucks: { label: 'Trucks unloaded today', icon: Truck },
+  boarded: { label: 'Passengers boarded today', icon: LogIn },
+  alighted: { label: 'Passengers got off today', icon: LogOut },
+}
+
+/** Things counted today (e.g. cement bags, trucks unloaded at the hopper), against yesterday by this time. */
+function CountTile({ kind }: { kind: string }) {
+  const { data: counted } = useCountsToday(kind)
+  const tile = COUNT_TILES[kind] ?? { label: `${kind[0].toUpperCase()}${kind.slice(1)} counted today`, icon: Package }
+  return (
+    <StatTile
+      label={tile.label}
+      icon={tile.icon}
+      value={counted?.today.toLocaleString() ?? '…'}
+      sub={
+        counted ? (
+          <>
+            <Delta diff={counted.today - counted.yesterday_same_time} higherIsBetter />
+            {/* Per type when labelled, e.g. "9 Tipper · 3 Bulk tanker" (truck type labels on the hopper camera). */}
+            {counted.by_type?.length ? (
+              <span className="mt-1 block text-emerald-100/80" data-testid="count-by-type">
+                {counted.by_type.map((t) => `${t.count} ${t.label}`).join(' · ')}
+              </span>
+            ) : null}
+          </>
+        ) : ' '
+      }
+    />
+  )
+}
+
 export default function DashboardPage() {
   const { data: d, isLoading, error } = useDashboard()
   const { data: industry } = useIndustry()
-  // Industries that count things (e.g. cement bags) get a production tile.
-  const countKind = industry?.zone_rules.find((r) => r.counts)?.counts ?? undefined
-  const { data: counted } = useCountsToday(countKind)
+  // Industries that count things get a production tile each (cement: bags packed, trucks unloaded).
+  const countKinds = [...new Set((industry?.zone_rules ?? []).map((r) => r.counts).filter((k): k is string => !!k))]
   const navigate = useNavigate()
 
   if (isLoading) return <p className="text-sm text-emerald-100/60">Loading dashboard…</p>
@@ -99,7 +131,7 @@ export default function DashboardPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       {/* KPIs */}
-      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${countKind ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
+      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${countKinds.length > 1 ? 'xl:grid-cols-3' : countKinds.length ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
         <StatTile
           accent
           label={industry?.score_label ?? 'Score'}
@@ -128,14 +160,7 @@ export default function DashboardPage() {
           value={<>{d.cameras_online}<span className="text-lg text-emerald-100/50">/{d.cameras_enabled}</span></>}
           sub={[d.cameras_offline && `${d.cameras_offline} offline`, notChecked && `${notChecked} not checked`].filter(Boolean).join(' · ') || 'All reporting'}
         />
-        {countKind && (
-          <StatTile
-            label={`${countKind[0].toUpperCase()}${countKind.slice(1)} counted today`}
-            icon={Package}
-            value={counted?.today.toLocaleString() ?? '…'}
-            sub={counted ? <Delta diff={counted.today - counted.yesterday_same_time} higherIsBetter /> : ' '}
-          />
-        )}
+        {countKinds.map((kind) => <CountTile key={kind} kind={kind} />)}
       </div>
 
       {/* Charts */}

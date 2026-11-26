@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Ban, CircleCheck, CircleX, Droplets, Hand, HardHat, Mountain, Package, ScanFace, Shirt, Timer, Users, UtensilsCrossed, Wind } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Ban, CircleCheck, CircleX, Droplets, EyeOff, Hand, HardHat, Mountain, Package, ScanFace, Shirt, Smartphone, Timer, Users, UtensilsCrossed, Wind } from 'lucide-react'
 import type { EventItem, Severity } from '../../api/events'
 
 type Icon = typeof Hand
@@ -19,6 +19,10 @@ const RULES: Record<string, { icon: Icon; rule: string; item?: string }> = {
   conveyor_spillage: { icon: Mountain, rule: 'Conveyor belts must run without spilling material' },
   damaged_bag: { icon: Package, rule: 'Damaged bags must be removed from the line' },
   dust_visible: { icon: Wind, rule: 'Dust emissions must stay controlled' },
+  // Bus fleet (client codes K603, K601, K602)
+  no_seatbelt: { icon: Shirt, rule: 'The driver must wear a seat belt (K603)', item: 'Seat belt' },
+  driver_phone: { icon: Smartphone, rule: 'No mobile phone use while driving (K601)' },
+  drowsiness: { icon: EyeOff, rule: 'The driver must stay alert (K602)' },
 }
 
 const TONE: Record<Severity, { box: string; icon: string; text: string; bar: string }> = {

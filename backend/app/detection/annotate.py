@@ -38,6 +38,20 @@ def annotate_zone(frame: np.ndarray, analysis: Analysis, zone, person_box=None, 
     return img
 
 
+def annotate_driver(frame: np.ndarray, analysis: Analysis, driver_box, text: str) -> np.ndarray:
+    """Snapshot for a driver alert that isn't about clothing (e.g. drowsiness): the driver in red with what
+    was seen ("EYES CLOSED 2.4s"), anyone else in grey. Not "OK": the PPE labels would say that."""
+    img = frame.copy()
+    thick = max(2, img.shape[1] // 400)
+    scale = max(1.0, img.shape[1] / 800)
+    for p in analysis.persons:
+        mine = driver_box is not None and tuple(p.box) == tuple(driver_box)
+        cv2.rectangle(img, p.box[:2], p.box[2:], RED if mine else GREY, thick)
+        if mine:
+            _label(img, text, p.box[0], p.box[1] + int(24 * scale), RED, scale)
+    return img
+
+
 def annotate(frame: np.ndarray, analysis: Analysis, highlight: str | None = None) -> np.ndarray:
     img = frame.copy()
     thick = max(2, img.shape[1] // 400)

@@ -96,13 +96,151 @@ test('cement: bag counting — counting line on Live View, tile on the Dashboard
   await request.put(`/api/detection/cameras/${cameraId}/config`, { headers, data: { enabled: false } })
 })
 
+test('cement: trucks unloading at the crusher hopper — setting, live bay timer, dashboard tile', async ({ page, request }) => {
+  const headers = await apiToken(request)
+  await request.put('/api/industry', { headers, data: { industry: 'cement' } })
+  const cameraId = await createCamera(request, { name: 'Hopper cam', source_url: TEST_VIDEO })
+  // The e2e test engine sees one truck standing at the right of the picture.
+  await request.post(`/api/cameras/${cameraId}/zones`, {
+    headers,
+    data: { name: 'Hopper 1', zone_type: 'hopper_bay', polygon: [[0.5, 0.6], [1, 0.6], [1, 1], [0.5, 1]] },
+  })
+
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('navigation').getByRole('link', { name: 'Cameras' }).click()
+  await page.getByRole('button', { name: 'Detection settings for Hopper cam' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Detection · Hopper cam' })
+  await expect(dialog.getByText('Truck unloading count').locator('..')).toContainText('Uses a Crusher hopper bay zone')
+  for (const label of ['Safety helmet', 'Safety vest', 'Restricted area entry', 'Conveyor spillage', 'Cement bag counting']) {
+    await dialog.getByLabel(label).uncheck()
+  }
+  await expect(dialog.getByLabel('Count a truck after (s)')).toHaveValue('30')
+  await dialog.getByLabel('Truck unloading count').uncheck()
+  await expect(dialog.getByLabel('Count a truck after (s)')).toHaveCount(0) // the setting hides when the rule is off
+  await dialog.getByLabel('Truck unloading count').check()
+  await dialog.getByLabel('Count a truck after (s)').fill('3')
+  await dialog.getByLabel('Truck type labels').check() // the e2e engine's truck is a tipper
+  await dialog.getByText('Detect violations').click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toBeHidden()
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Live View' }).click()
+  const overlay = page.getByRole('img', { name: 'Detections' })
+  await expect(overlay.getByTestId('detection-vehicle')).toContainText('TIPPER', { timeout: 20_000 }) // labelled by type, not just TRUCK
+  const bay = overlay.getByTestId('detection-bay')
+  await expect(bay).toHaveAttribute('data-state', 'counted', { timeout: 20_000 })
+  await expect(bay).toContainText(/Hopper 1: UNLOADING \d:\d\d · #1 · Tipper/)
+  await expect(overlay.getByTestId('detection-vehicle')).toHaveAttribute('data-kind', 'tipper')
+  await page.screenshot({ path: `${SCREENSHOTS}/33-cement-truck-unloading.png` })
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Dashboard' }).click()
+  await expect(page.getByRole('group', { name: 'Trucks unloaded today' })).toContainText('1')
+  await expect(page.getByRole('group', { name: 'Trucks unloaded today' }).getByTestId('count-by-type')).toHaveText('1 Tipper')
+  await page.screenshot({ path: `${SCREENSHOTS}/34-cement-trucks-by-type.png` })
+  await expect(page.getByRole('group', { name: 'Bags counted today' })).toBeVisible()
+  expect((await (await request.get(`/api/detection/cameras/${cameraId}/config`, { headers })).json()).unload_min_s).toBe(3)
+
+  await request.put(`/api/detection/cameras/${cameraId}/config`, { headers, data: { enabled: false } })
+})
+
+test('bus fleet: pick it at login, seat belt check on the driver camera, alert with the rule (K603)', async ({ page, request }) => {
+  const headers = await apiToken(request)
+  await page.goto('/login')
+  await page.getByRole('tablist', { name: 'Industry' }).getByRole('tab', { name: 'Bus fleet' }).click()
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('button', { name: 'Industry: Bus fleet. Switch industry' })).toBeVisible()
+  const cameraId = await createCamera(request, { name: 'Driver cam', source_url: TEST_VIDEO }) // bus fleet is active now
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Cameras' }).click()
+  await expect(page.getByRole('row', { name: /Driver cam/ })).toContainText('Driver cab')
+  await page.getByRole('button', { name: 'Detection settings for Driver cam' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Detection · Driver cam' })
+  await expect(dialog.getByLabel('Seat belt')).toBeChecked()
+  await expect(dialog.getByText('Passengers boarding (K401)').locator('..')).toContainText('Needs a Doorway zone — none drawn yet')
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Live View' }).click()
+  await expect(page.getByRole('status', { name: 'Live alerts connected' })).toBeVisible({ timeout: 10_000 })
+  // The e2e test engine's person has no seat belt.
+  await request.put(`/api/detection/cameras/${cameraId}/config`, {
+    headers,
+    data: { enabled: true, checks: ['no_seatbelt'], min_duration_s: 1, interval_s: 0.5 },
+  })
+  await expect(page.getByRole('status', { name: 'New alert: No seat belt' })).toBeVisible({ timeout: 20_000 }) // a warning: a status pop-up that closes by itself, so checked first
+  await expect(page.getByRole('img', { name: 'Detections' }).getByTestId('detection-person')).toHaveAttribute('data-violations', 'no_seatbelt', { timeout: 20_000 })
+  await page.screenshot({ path: `${SCREENSHOTS}/35-bus-seatbelt-live.png` })
+
+  await page.getByRole('navigation').getByRole('link', { name: /Events & Alerts/ }).click()
+  await page.getByRole('row', { name: /No seat belt/ }).first().click()
+  const violation = page.getByRole('dialog', { name: 'No seat belt' }).getByRole('region', { name: 'Violation' })
+  await expect(violation).toContainText('The driver must wear a seat belt (K603)')
+  await page.screenshot({ path: `${SCREENSHOTS}/36-bus-seatbelt-event.png` })
+
+  await request.put(`/api/detection/cameras/${cameraId}/config`, { headers, data: { enabled: false } })
+})
+
+test('bus fleet: driver drowsiness — live eyes-closed label, critical alert, rule card (K602)', async ({ page, request }) => {
+  const headers = await apiToken(request)
+  await request.put('/api/industry', { headers, data: { industry: 'bus' } })
+  const cameraId = await createCamera(request, { name: 'Driver cam', source_url: TEST_VIDEO })
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('navigation').getByRole('link', { name: 'Live View' }).click()
+  await expect(page.getByRole('status', { name: 'Live alerts connected' })).toBeVisible({ timeout: 10_000 })
+  // The e2e test engine's driver has his eyes closed.
+  await request.put(`/api/detection/cameras/${cameraId}/config`, { headers, data: { enabled: true, checks: ['drowsiness'], interval_s: 0.5 } })
+
+  await expect(page.getByRole('alert', { name: 'New alert: Drowsiness' })).toBeVisible({ timeout: 20_000 })
+  const driver = page.getByRole('img', { name: 'Detections' }).getByTestId('detection-driver')
+  await expect(driver).toHaveAttribute('data-state', 'eyes_closed')
+  await expect(driver).toContainText(/EYES CLOSED \d+\.\ds/)
+  await page.screenshot({ path: `${SCREENSHOTS}/37-bus-drowsiness-live.png` })
+
+  await page.getByRole('navigation').getByRole('link', { name: /Events & Alerts/ }).click()
+  await page.getByRole('row', { name: /Drowsiness/ }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Drowsiness' })
+  await expect(dialog.getByRole('region', { name: 'Violation' })).toContainText('The driver must stay alert (K602)')
+  await expect(dialog).toContainText(/Driver's eyes closed for \d+(\.\d)?s \(K602\)/)
+  await page.screenshot({ path: `${SCREENSHOTS}/38-bus-drowsiness-event.png` })
+
+  await request.put(`/api/detection/cameras/${cameraId}/config`, { headers, data: { enabled: false } })
+})
+
+test('bus fleet: passengers through the door — counting line on Live View, dashboard tiles (K401 / K402)', async ({ page, request }) => {
+  const headers = await apiToken(request)
+  await request.put('/api/industry', { headers, data: { industry: 'bus' } })
+  const cameraId = await createCamera(request, { name: 'Front door cam', source_url: TEST_VIDEO })
+  await request.post(`/api/cameras/${cameraId}/zones`, {
+    headers,
+    data: { name: 'Front door', zone_type: 'doorway', polygon: [[0.2, 0.4], [0.8, 0.4], [0.8, 1], [0.2, 1]] },
+  })
+  await request.put(`/api/detection/cameras/${cameraId}/config`, {
+    headers,
+    data: { enabled: true, checks: ['passengers_in', 'passengers_out'], interval_s: 0.5 },
+  })
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('navigation').getByRole('link', { name: 'Live View' }).click()
+  const door = page.getByRole('img', { name: 'Detections' }).getByTestId('detection-door')
+  await expect(door).toContainText('Front door: IN 0 · OUT 0', { timeout: 20_000 }) // the e2e test engine sees nobody at the door
+  await page.screenshot({ path: `${SCREENSHOTS}/39-bus-door-line.png` })
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Dashboard' }).click()
+  await expect(page.getByRole('group', { name: 'Passengers boarded today' })).toContainText('0')
+  await expect(page.getByRole('group', { name: 'Passengers got off today' })).toContainText('0')
+  await page.screenshot({ path: `${SCREENSHOTS}/40-bus-dashboard.png` })
+
+  await request.put(`/api/detection/cameras/${cameraId}/config`, { headers, data: { enabled: false } })
+})
+
 test('pick an industry at login; everything follows it; switch from the top bar', async ({ page, browser, request }) => {
   await createCamera(request, { name: 'Kitchen cam', source_url: TEST_VIDEO }) // restaurant is active after reset
 
   await test.step('login page: industry tabs, restaurant selected (the active one)', async () => {
     await page.goto('/login')
     const tabs = page.getByRole('tablist', { name: 'Industry' })
-    await expect(tabs.getByRole('tab')).toHaveText(['Restaurant', 'Cement plant'])
+    await expect(tabs.getByRole('tab')).toHaveText(['Restaurant', 'Cement plant', 'Bus fleet'])
     await expect(tabs.getByRole('tab', { name: 'Restaurant' })).toHaveAttribute('aria-selected', 'true')
     await tabs.getByRole('tab', { name: 'Cement plant' }).click()
     await expect(tabs.getByRole('tab', { name: 'Cement plant' })).toHaveAttribute('aria-selected', 'true')
@@ -132,7 +270,9 @@ test('pick an industry at login; everything follows it; switch from the top bar'
     await expect(page.getByRole('row', { name: /Kiln cam/ })).toContainText('Production')
     await page.getByRole('button', { name: 'Detection settings for Kiln cam' }).click()
     const dialog = page.getByRole('dialog', { name: 'Detection · Kiln cam' })
-    await expect(dialog.getByRole('checkbox')).toHaveCount(6) // the on/off switch + helmet + vest + restricted area + spillage + bag counting
+    await expect(dialog.getByRole('checkbox')).toHaveCount(8) // the on/off switch + helmet + vest + restricted area + spillage + bag counting + truck unloading + truck types
+    await expect(dialog.getByLabel('Truck type labels')).not.toBeChecked() // off for new cameras: it runs on every frame
+    await expect(dialog.getByText('Truck type labels').locator('..')).toContainText('Labels every truck in the picture')
     await expect(dialog.getByText('Restricted area entry').locator('..')).toContainText('Needs a Restricted / danger area zone — none drawn yet')
     await expect(dialog.getByLabel('Safety helmet')).toBeChecked()
     await expect(dialog.getByLabel('Safety vest')).toBeChecked()

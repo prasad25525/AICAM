@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.detection.service import detection
-from app.industries import get_industry
+from app.industries import VEHICLE_TYPES, get_industry
 from app.models import Camera, DetectionConfig
 from app.services.industry import active_industry
 
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/detection", tags=["detection"])
 # Checks default to everything the camera's industry can detect.
 DEFAULTS = {
     "enabled": False, "min_duration_s": 5.0, "cooldown_s": 120.0, "interval_s": 0.5,
-    "handwash_min_s": 20.0, "wash_valid_min": 30.0, "table_clear_min": 10.0,
+    "handwash_min_s": 20.0, "wash_valid_min": 30.0, "table_clear_min": 10.0, "unload_min_s": 30.0,
 }
 
 
@@ -31,6 +31,7 @@ class DetectionConfigIn(BaseModel):
     handwash_min_s: float = Field(20.0, ge=5, le=120, description="A proper hand wash lasts at least this long")
     wash_valid_min: float = Field(30.0, ge=1, le=480, description="A hand wash counts for this long before prep")
     table_clear_min: float = Field(10.0, ge=0.1, le=120, description="Alert when an empty table keeps tableware this long")
+    unload_min_s: float = Field(30.0, ge=2, le=900, description="A truck standing still in a hopper bay this long counts as one unload")
 
 
 class DetectionConfigOut(DetectionConfigIn):
@@ -42,7 +43,7 @@ def _valid_checks(requested: list[str] | None, camera: Camera) -> list[str]:
     """The camera's industry decides what it can detect; keep the pack's order, drop duplicates."""
     available = get_industry(camera.industry).check_keys
     if requested is None:
-        return available
+        return get_industry(camera.industry).default_checks
     unsupported = sorted(set(requested) - set(available))
     if unsupported:
         raise HTTPException(
@@ -110,6 +111,59 @@ class CounterOut(BaseModel):
     passing: bool  # something is on the line right now
 
 
+class VehicleOut(BaseModel):
+    label: str
+    box: list[int]
+    score: float
+    kind: str | None = None  # its type (truck_types rule), e.g. "tanker"; None = not labelled (or cut by the picture's edge)
+    kind_label: str | None = None  # e.g. "Bulk tanker"
+    kind_score: float = 0.0  # how sure, 0-1 (0 at a hopper bay: there the type is a vote over the visit)
+
+
+def kind_label(kind: str | None) -> str | None:
+    return VEHICLE_TYPES[kind].label if kind in VEHICLE_TYPES else None
+
+
+class DoorOut(BaseModel):
+    """A bus door's passenger counter (bus fleet, K401 / K402)."""
+
+    zone_id: int
+    name: str
+    line: list[float]  # the counting line: [x0, y, x1], fractions of the frame (down across it = boarding)
+    boarded: int  # since detection started on this camera
+    alighted: int
+    counts_in: bool  # boarding is counted (its rule is on)
+    counts_out: bool
+    fps: float = 0.0  # frames counted a second over the last 5 s (needs about 5)
+
+
+class DriverOut(BaseModel):
+    """The driver's face, watched for drowsiness (bus fleet, K602)."""
+
+    state: Literal["awake", "eyes_closed", "yawning", "head_down", "unobservable"]
+    seconds: float  # eyes closed / yawning this long so far
+    box: list[int] | None  # the driver
+
+
+class BayOut(BaseModel):
+    """A hopper bay where trucks unload (truck unloading count)."""
+
+    zone_id: int
+    name: str
+    state: Literal["empty", "truck", "counted"]  # truck = in the bay, timer running; counted = this visit was counted
+    seen: bool  # the truck is visible now (False while dust hides it)
+    seconds: float  # the truck has been in the bay this long
+    still_s: float  # ...and standing still this long (until counted)
+    unload_min_s: float  # standing still this long counts as an unload
+    total: int  # counted since detection started on this camera
+    last_hour: int
+    last_unload_s: float | None  # how long the last finished visit lasted
+    box: list[int] | None  # the truck in the bay
+    kind: str | None = None  # its type, as most frames of the visit say (truck_types rule)
+    kind_label: str | None = None
+    anchor: list[float]  # where to put its label: top-centre of the zone, as fractions of the frame
+
+
 class LatestOut(BaseModel):
     camera_id: int
     at: datetime
@@ -123,6 +177,10 @@ class LatestOut(BaseModel):
     intrusions: list[IntrusionOut] = []  # people inside restricted zones (cement plant)
     zone_states: list[ZoneStateOut] = []  # image zone rules (e.g. conveyor spillage)
     counters: list[CounterOut] = []  # counting lines (e.g. bags)
+    vehicles: list[VehicleOut] = []  # trucks seen (only while the truck unloading count runs)
+    bays: list[BayOut] = []  # hopper bays (truck unloading count)
+    driver: "DriverOut | None" = None  # the driver's face state (drowsiness rule)
+    doors: list["DoorOut"] = []  # bus doors: passengers boarding / getting off
 
 
 class EngineOut(BaseModel):
@@ -158,11 +216,11 @@ class FocusIn(BaseModel):
 def _config_out(camera: Camera, cfg: DetectionConfig | None) -> DetectionConfigOut:
     camera_id = camera.id
     if cfg is None:
-        return DetectionConfigOut(camera_id=camera_id, checks=get_industry(camera.industry).check_keys, **DEFAULTS)
+        return DetectionConfigOut(camera_id=camera_id, checks=get_industry(camera.industry).default_checks, **DEFAULTS)
     return DetectionConfigOut(
         camera_id=camera_id, enabled=cfg.enabled, checks=cfg.checks, min_duration_s=cfg.min_duration_s,
         cooldown_s=cfg.cooldown_s, interval_s=cfg.interval_s, handwash_min_s=cfg.handwash_min_s,
-        wash_valid_min=cfg.wash_valid_min, table_clear_min=cfg.table_clear_min,
+        wash_valid_min=cfg.wash_valid_min, table_clear_min=cfg.table_clear_min, unload_min_s=cfg.unload_min_s,
     )
 
 
@@ -225,7 +283,13 @@ def latest(camera_id: int):
     if not found:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No detection results for this camera yet")
     a, at, objects, tables, intrusions, zone_states = found
+    vehicles, bays = detection.bays(camera_id)
     return LatestOut(
+        vehicles=[VehicleOut(label=v.label, box=[int(x) for x in v.box], score=round(v.score, 3),
+                             kind=v.kind, kind_label=kind_label(v.kind), kind_score=round(v.kind_score, 3)) for v in vehicles],
+        bays=[BayOut(**b, kind_label=kind_label(b["kind"])) for b in bays],
+        driver=DriverOut(**d) if (d := detection.driver(camera_id)) else None,
+        doors=[DoorOut(**d) for d in detection.doors(camera_id)],
         zone_states=[ZoneStateOut(**z) for z in zone_states],
         counters=[CounterOut(**c) for c in detection.counters(camera_id)],
         objects=[ObjectOut(label=o.label, box=[int(v) for v in o.box]) for o in objects],

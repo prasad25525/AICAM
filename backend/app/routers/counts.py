@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.industries import VEHICLE_TYPES
 from app.services import counts
 from app.services.industry import active_industry
 
@@ -17,12 +18,19 @@ class CameraTotal(BaseModel):
     count: int
 
 
+class TypeTotal(BaseModel):
+    key: str  # e.g. "tanker"
+    label: str  # e.g. "Bulk tanker"
+    count: int
+
+
 class CountSummary(BaseModel):
     kind: str
     today: int
     yesterday_same_time: int
     by_camera: list[CameraTotal]
     by_hour: list[int]  # local hours 0-23, today
+    by_type: list[TypeTotal] = []  # e.g. trucks unloaded per truck type, largest first (only those labelled)
 
 
 @router.get("/today", response_model=CountSummary)
@@ -45,4 +53,6 @@ def today(
         yesterday_same_time=sum(c for _, _, c in yesterday),
         by_camera=[CameraTotal(camera_id=cid, camera_name=name, count=c) for cid, name, c in per_camera],
         by_hour=counts.by_hour(db, industry, kind, start, end, offset),
+        by_type=[TypeTotal(key=k, label=VEHICLE_TYPES[k].label if k in VEHICLE_TYPES else k, count=n)
+                 for k, n in counts.subkind_totals(db, industry, kind, start, end)],
     )

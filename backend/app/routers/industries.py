@@ -41,6 +41,7 @@ class PPECheckOut(BaseModel):
     key: str
     item: str
     missing: str
+    show_unobservable: bool = False  # label it "unobservable" on the live view when it can't be judged
 
 
 class ZoneRuleOut(BaseModel):
@@ -49,6 +50,7 @@ class ZoneRuleOut(BaseModel):
     needs: str
     zone_types: list[list[str]]
     counts: str | None = None  # a counting rule (e.g. "bags") instead of an alert
+    on_by_default: bool = True  # switched on for new cameras
 
 
 class EventTypeInfo(BaseModel):
@@ -88,9 +90,10 @@ def profile_of(i: Industry) -> IndustryProfile:
         areas=[NamedKey(key=k, label=v) for k, v in i.areas.items()],
         default_area=i.default_area,
         zone_types=[ZoneTypeOut(key=z.key, label=z.label, colour=z.colour) for z in i.zone_types],
-        ppe_checks=[PPECheckOut(key=c.key, item=c.item, missing=c.missing) for c in i.ppe_checks],
+        ppe_checks=[PPECheckOut(key=c.key, item=c.item, missing=c.missing, show_unobservable=c.show_unobservable) for c in i.ppe_checks],
         zone_rules=[
-            ZoneRuleOut(key=r.key, label=r.label, needs=r.needs, zone_types=[list(g) for g in r.zone_types], counts=r.counts)
+            ZoneRuleOut(key=r.key, label=r.label, needs=r.needs, zone_types=[list(g) for g in r.zone_types], counts=r.counts,
+                        on_by_default=r.on_by_default)
             for r in i.zone_rules
         ],
         event_types=[EventTypeInfo(key=k, label=t.label, severity=t.severity, area=t.area) for k, t in i.event_types.items()],

@@ -37,6 +37,7 @@ export default function DetectionSettingsModal({ camera, config, onClose }: { ca
   const [washSeconds, setWashSeconds] = useState(String(config.handwash_min_s))
   const [washValidMin, setWashValidMin] = useState(String(config.wash_valid_min))
   const [tableMin, setTableMin] = useState(String(config.table_clear_min))
+  const [unloadSeconds, setUnloadSeconds] = useState(String(config.unload_min_s))
 
   const ppe = industry?.ppe_checks ?? []
   const rules = industry?.zone_rules ?? []
@@ -53,6 +54,7 @@ export default function DetectionSettingsModal({ camera, config, onClose }: { ca
       handwash_min_s: Number(washSeconds),
       wash_valid_min: Number(washValidMin),
       table_clear_min: Number(tableMin),
+      unload_min_s: Number(unloadSeconds),
     })
     onClose()
   }
@@ -147,6 +149,16 @@ export default function DetectionSettingsModal({ camera, config, onClose }: { ca
             {checks.includes('table_not_cleared') && (
               <NumberField label="Clear table within (min)" hint="After guests leave." value={tableMin} onChange={setTableMin} min={0.1} max={120} step={0.1} />
             )}
+          </div>
+        )}
+
+        {checks.includes('truck_unload') && (
+          <div className="grid grid-cols-2 gap-3">
+            <NumberField
+              label="Count a truck after (s)"
+              hint="Standing still in the hopper bay this long = one unload. Driving through doesn't count."
+              value={unloadSeconds} onChange={setUnloadSeconds} min={2} max={900} step={1}
+            />
           </div>
         )}
 

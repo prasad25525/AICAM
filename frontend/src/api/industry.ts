@@ -19,6 +19,7 @@ export interface PPECheck {
   key: string
   item: string // what should be worn, e.g. "Safety helmet"
   missing: string // short label, e.g. "No helmet"
+  show_unobservable?: boolean // label it "unobservable" on the live view when it can't be judged (seat belt)
 }
 
 export interface ZoneRule {
@@ -27,6 +28,7 @@ export interface ZoneRule {
   needs: string // e.g. "Needs a Hand-wash sink zone"
   zone_types: string[][] // every group needed; any type in a group will do
   counts: string | null // a counting rule (e.g. "bags") instead of an alert
+  on_by_default: boolean // switched on for new cameras (off: e.g. truck type labels, costly on every frame)
 }
 
 /** Everything that differs between industries: what to detect, labels, zone types and areas. */

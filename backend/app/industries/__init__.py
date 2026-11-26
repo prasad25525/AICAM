@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from app.models import Severity
 
 # Body regions the pose model can locate (see detection/regions.py).
-Region = str  # "head" | "face" | "hands" | "torso"
+Region = str  # "head" | "face" | "hands" | "torso" | "chest" | "upper"
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,18 @@ class PPECheck:
     region: Region
     worn: tuple[str, ...]
     not_worn: tuple[str, ...]
+    # Show "unobservable" on the live view when it can't be judged (e.g. the seat belt, which the client
+    # wants reported as such); other items just don't show a label then.
+    show_unobservable: bool = False
+
+
+@dataclass(frozen=True)
+class VehicleType:
+    """A kind of vehicle told apart by image prompts on the detector's vehicle crop, e.g. a bulk tanker."""
+
+    key: str  # e.g. "tanker"
+    label: str  # on screen, e.g. "Bulk tanker"
+    prompts: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -35,8 +47,20 @@ class ZoneRule:
     # the zone's picture is compared with these prompts; P(problem) = sigmoid(best look_for - best normal).
     look_for: tuple[str, ...] = ()
     normal: tuple[str, ...] = ()
-    # Counting instead of alerting: what is counted on the zone's counting line (e.g. "bags").
+    # Counting instead of alerting: what is counted (e.g. "bags"), and how:
+    #   "line" — things crossing a line across the zone, on every video frame (detection/counting.py)
+    #   "bay"  — vehicles that stop in the zone for a while, e.g. trucks unloading (detection/vehicles.py)
+    #   "door" — people crossing the middle of the zone, one way or the other (detection/doors.py); a door
+    #            counter counts both ways, each direction's rule says what its counts are saved as
     counts: str | None = None
+    counts_by: str = "line"
+    # Labelling vehicles by type (no zone needed): each vehicle wholly in the picture gets the type
+    # whose prompts match its crop best (see PPEEngine.classify_vehicles).
+    vehicle_types: tuple[VehicleType, ...] = ()
+    # Switched on for new cameras? Off for rules that need no zone but cost GPU time on every frame.
+    on_by_default: bool = True
+    # Watches the driver's face (no zone): drowsiness from eye closure, yawning and nodding (detection/drowsiness.py).
+    watches_face: bool = False
 
     @property
     def is_visual(self) -> bool:
@@ -79,14 +103,20 @@ class Industry:
         return [c.key for c in self.ppe_checks] + [r.key for r in self.zone_rules]
 
     @property
+    def default_checks(self) -> list[str]:
+        """What a new camera of this industry detects until its settings are changed."""
+        return [c.key for c in self.ppe_checks] + [r.key for r in self.zone_rules if r.on_by_default]
+
+    @property
     def zone_type_keys(self) -> set[str]:
         return {z.key for z in self.zone_types}
 
 
+from app.industries.bus import BUS  # noqa: E402
 from app.industries.cement import CEMENT  # noqa: E402
 from app.industries.restaurant import RESTAURANT  # noqa: E402
 
-INDUSTRIES: dict[str, Industry] = {i.key: i for i in (RESTAURANT, CEMENT)}
+INDUSTRIES: dict[str, Industry] = {i.key: i for i in (RESTAURANT, CEMENT, BUS)}
 DEFAULT_INDUSTRY = RESTAURANT.key
 
 
@@ -106,6 +136,7 @@ def _merge(attr: str) -> dict:
 ALL_EVENT_TYPES: dict[str, EventType] = _merge("event_types")
 ALL_PPE_CHECKS: dict[str, PPECheck] = _merge("ppe_checks")
 ALL_ZONE_RULES: dict[str, ZoneRule] = _merge("zone_rules")
+VEHICLE_TYPES: dict[str, VehicleType] = {t.key: t for r in ALL_ZONE_RULES.values() for t in r.vehicle_types}
 
 
 def get_industry(key: str | None) -> Industry:

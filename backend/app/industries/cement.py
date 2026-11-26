@@ -2,12 +2,14 @@
 
 Detection ready now: safety helmet and vest (same pose + image-prompt method as the kitchen PPE),
 restricted-area entry (zones + person tracking), conveyor spillage (image prompts on the floor
-zone under the belt) and bag counting (a counting line on the packing belt, every frame). The other
+zone under the belt), bag counting (a counting line on the packing belt, every frame) and trucks
+unloading at the crusher hopper (vehicle detector + a timer per hopper bay zone), truck types
+(image prompts on each truck's crop: tipper, bulk tanker, transit mixer, flatbed, loader). The other
 use cases are in the event catalogue (so test events and reports work) and listed as planned until
 their detectors are built.
 """
 
-from app.industries import EventType, Industry, PPECheck, ZoneRule, ZoneTypeDef
+from app.industries import EventType, Industry, PPECheck, VehicleType, ZoneRule, ZoneTypeDef
 from app.models import Severity
 
 PRODUCTION, PACKING, YARD = "production", "packing", "yard"
@@ -26,6 +28,7 @@ CEMENT = Industry(
         ZoneTypeDef("conveyor_floor", "Floor under conveyor (spillage)", "#d55181"),
         ZoneTypeDef("packing_line", "Packing line (bag count)", "#199e70"),
         ZoneTypeDef("loading_bay", "Truck loading bay", "#c98500"),
+        ZoneTypeDef("hopper_bay", "Crusher hopper bay (truck unloading)", "#8d6e4f"),
         ZoneTypeDef("gate", "Truck gate", "#9085e9"),
         ZoneTypeDef("walkway", "Walkway", "#008300"),
         ZoneTypeDef("other", "Other", "#8f9690"),
@@ -52,6 +55,23 @@ CEMENT = Industry(
         ),
         # Counts, never alerts: bags crossing the zone's counting line (see detection/counting.py).
         ZoneRule("bag_count", "Cement bag counting", "Needs a Packing line (bag count) zone", (("packing_line",),), counts="bags"),
+        # Counts, never alerts: trucks that stop in a hopper bay to unload (see detection/vehicles.py).
+        ZoneRule(
+            "truck_unload", "Truck unloading count", "Needs a Crusher hopper bay zone", (("hopper_bay",),),
+            counts="trucks", counts_by="bay",
+        ),
+        # Labels, never alerts: the type of every truck wholly in the picture; with truck_unload, each
+        # unload is also counted per type. Prompts checked on demo videos 13 and 15-18: 97% of frames right.
+        ZoneRule(
+            "truck_types", "Truck type labels", "Labels every truck in the picture", (), on_by_default=False,
+            vehicle_types=(
+                VehicleType("tipper", "Tipper", ("a photo of a dump truck", "a photo of a tipper truck with an open steel dump body", "a dump truck tipping rocks")),
+                VehicleType("tanker", "Bulk tanker", ("a photo of a bulk cement tanker truck", "a photo of a truck with a large round white powder tank")),
+                VehicleType("mixer", "Transit mixer", ("a photo of a concrete mixer truck", "a photo of a truck with a rotating striped mixing drum")),
+                VehicleType("flatbed", "Flatbed", ("a photo of a flatbed lorry loaded with cement bags", "a photo of an open truck carrying stacked sacks")),
+                VehicleType("loader", "Loader", ("a photo of a wheel loader", "a photo of a yellow front-end loader with a bucket")),
+            ),
+        ),
     ),
     event_types={
         # Worker safety

@@ -15,6 +15,7 @@ export interface DetectionConfig {
   handwash_min_s: number
   wash_valid_min: number
   table_clear_min: number
+  unload_min_s: number // a truck standing still in a hopper bay this long counts as one unload
 }
 
 /** Settings of a camera with none saved yet (the server sends the same; checks = all of the industry's). */
@@ -26,6 +27,7 @@ export const DEFAULT_DETECTION: Omit<DetectionConfig, 'camera_id' | 'checks'> = 
   handwash_min_s: 20,
   wash_valid_min: 30,
   table_clear_min: 10,
+  unload_min_s: 30,
 }
 
 export interface DetectionStatus {
@@ -96,6 +98,48 @@ export interface LatestDetection {
     per_minute: number
     line: [number, number, number] // x, y0, y1 as fractions
     passing: boolean
+  }[]
+  /** Trucks seen (truck unloading count: the truck in each bay; truck type labels: every truck). */
+  vehicles?: {
+    label: string
+    box: [number, number, number, number]
+    score: number
+    kind?: string | null // its type, e.g. "tanker"; null = not labelled (or cut by the picture's edge)
+    kind_label?: string | null // e.g. "Bulk tanker"
+    kind_score?: number // 0-1; 0 at a hopper bay (there the type is a vote over the visit)
+  }[]
+  /** Bus doors: passengers crossing the counting line (down = boarding). */
+  doors?: {
+    zone_id: number
+    name: string
+    line: [number, number, number] // x0, y, x1 as fractions of the frame
+    boarded: number
+    alighted: number
+    counts_in: boolean
+    counts_out: boolean
+  }[]
+  /** The driver's face, watched for drowsiness (bus fleet). */
+  driver?: {
+    state: 'awake' | 'eyes_closed' | 'yawning' | 'head_down' | 'unobservable'
+    seconds: number // eyes closed / yawning this long so far
+    box: [number, number, number, number] | null
+  } | null
+  /** Hopper bays where trucks unload, and their state. */
+  bays?: {
+    zone_id: number
+    name: string
+    state: 'empty' | 'truck' | 'counted' // truck = in the bay, timer running; counted = this visit was counted
+    seen: boolean // false while dust hides the truck
+    seconds: number // in the bay this long
+    still_s: number // standing still this long (until counted)
+    unload_min_s: number
+    total: number // counted since detection started on this camera
+    last_hour: number
+    last_unload_s: number | null
+    box: [number, number, number, number] | null
+    kind?: string | null // the truck's type, as most frames of the visit say
+    kind_label?: string | null
+    anchor: [number, number] // top-centre of the zone, 0..1
   }[]
 }
 

@@ -6,6 +6,9 @@
 - siglip2-base-patch16-224         "is this item worn / is this floor clean?" image checks (Google, Hugging Face)
 - yolov8s-worldv2.pt               finds tableware by name (Ultralytics YOLO-World)
 - yolov8s-worldv2-tableware.pt     the same with the tableware names built in (made here once; needs CLIP)
+- yolo11s.pt                       trucks (cement plant: trucks unloading at the crusher hopper)
+- yolo11n.pt                       people, fast (bus fleet: counting passengers through a door on every frame)
+- face_landmarker.task             driver's eyes, mouth and head angle (bus fleet: drowsiness; Google MediaPipe)
 
 About 2 GB. Files already present are skipped, so it is safe to run again.
 """
@@ -70,10 +73,28 @@ def tableware() -> None:
     model.save(str(baked))
 
 
+FACE_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+
+
+def face_landmarker() -> None:
+    from urllib.request import urlretrieve
+
+    path = settings.models_dir / "mediapipe" / "face_landmarker.task"
+    if path.is_file():
+        print("  have face_landmarker.task")
+        return
+    print("  downloading face_landmarker.task (about 4 MB) ...")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    urlretrieve(FACE_URL, path)
+
+
 if __name__ == "__main__":
     print(f"Models folder: {settings.models_dir}")
     yolo("yolo11n-pose.pt")
     siglip()
     yolo("yolov8s-worldv2.pt")
     tableware()
+    yolo("yolo11s.pt")
+    yolo("yolo11n.pt")
+    face_landmarker()
     print("All models ready.")

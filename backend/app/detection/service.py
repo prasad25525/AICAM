@@ -15,11 +15,14 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.db import SessionLocal
-from app.detection.annotate import annotate, annotate_zone
+from app.detection.annotate import annotate, annotate_driver, annotate_zone
 from app.detection.counting import LineCounter
 from app.detection.rules import CheckTracker, camera_observation
 from app.detection.tracking import Tracker
 from app.detection.types import Analysis
+from app.detection.doors import DoorCounter
+from app.detection.drowsiness import DrowsinessMonitor, DrowsyEvent
+from app.detection.vehicles import BayWatch, Vehicle
 from app.detection.zone_rules import RuleEvent, RuleParams, ZoneRuleEngine
 from app.detection.zones import ZoneShape, zone_for_person
 from app.industries import ALL_PPE_CHECKS, ALL_ZONE_RULES
@@ -31,6 +34,7 @@ from app.services.industry import active_industry
 from app.services.streams import CameraStream, streams
 
 log = logging.getLogger("aicam.detection")
+DOOR_FPS = 6.0  # frames a second counted per bus door camera (see detection/doors.py: about 5 needed)
 
 CONFIG_REFRESH_S = 2.0
 ENGINE_RETRY_S = 60.0  # after a failed model load
@@ -65,6 +69,23 @@ class CameraRun:
     # Counting lines (e.g. bags on a packing belt), fed every frame by a hook on the stream.
     counters: list[LineCounter] = field(default_factory=list)
     count_kind: str | None = None
+    # Trucks unloading at hopper bays: counted on the analysed frames (trucks stand still for minutes).
+    bay_watch: BayWatch = field(default_factory=BayWatch)
+    bay_counting: bool = False  # the camera counts trucks: keeps running in focus mode, a missed truck is a missed count
+    latest_vehicles: list[Vehicle] = field(default_factory=list)
+    latest_bays: list[dict] = field(default_factory=list)
+    drowsiness: DrowsinessMonitor = field(default_factory=DrowsinessMonitor)
+    # Passengers through bus doors: fed every frame by a hook on the stream; what each direction is saved as.
+    doors: list[DoorCounter] = field(default_factory=list)
+    door_kinds: tuple[str | None, str | None] = (None, None)  # (boarding, getting off), e.g. ("boarded", "alighted")
+    door_frame: tuple | None = None  # (frame, time): the newest frame not yet counted, handed over by the stream
+    door_last: float = 0.0  # when its last frame was counted
+    latest_driver: dict | None = None  # the driver's face state (drowsiness rule), for the live view
+
+    @property
+    def always_on(self) -> bool:
+        """Counting cameras are never paused by focus mode."""
+        return bool(self.counters) or bool(self.doors) or self.bay_counting
 
 
 class DetectionService:
@@ -73,6 +94,7 @@ class DetectionService:
         self._runs: dict[int, CameraRun] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._doors_thread: threading.Thread | None = None
         self.engine = None
         self.engine_state = "idle"  # idle | loading | ready | error
         self.engine_error: str | None = None
@@ -88,11 +110,15 @@ class DetectionService:
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="detection", daemon=True)
         self._thread.start()
+        self._doors_thread = threading.Thread(target=self._doors_loop, name="door-counting", daemon=True)
+        self._doors_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=5)
+        if self._doors_thread:
+            self._doors_thread.join(timeout=5)
         with self._lock:
             for run in self._runs.values():
                 self._let_go(run)
@@ -102,6 +128,7 @@ class DetectionService:
     def _let_go(run: CameraRun) -> None:
         if run.holding:
             run.stream.remove_frame_hook(("count", run.camera_id))
+            run.stream.remove_frame_hook(("doors", run.camera_id))
             streams.release(run.stream)
             run.holding = False
 
@@ -122,6 +149,39 @@ class DetectionService:
             run.stream.add_frame_hook(key, lambda frame, now: [c.feed(frame, now) for c in run.counters])
         else:
             run.stream.remove_frame_hook(key)
+        key = ("doors", run.camera_id)
+        if run.doors and run.holding:
+            # Only hand the frame over: detecting people takes longer than a frame on a busy machine, and must
+            # not hold the video back. The door-counting thread takes the newest frame whenever it is free.
+            run.stream.add_frame_hook(key, lambda frame, now: setattr(run, "door_frame", (frame, now)))
+        else:
+            run.stream.remove_frame_hook(key)
+            run.door_frame = None
+
+    def _doors_loop(self) -> None:
+        """Passengers through bus doors: the newest frame of each door camera, as often as the GPU allows
+        (frames that arrive meanwhile are skipped; counting needs about 5 a second, see detection/doors.py)."""
+        while not self._stop.is_set():
+            with self._lock:
+                t = time.monotonic()
+                # At most DOOR_FPS a second per door camera: enough to count (people take 1-2 s through a
+                # door), and the GPU is left for the other cameras' analyses.
+                work = [(run, run.door_frame) for run in self._runs.values()
+                        if run.doors and run.door_frame is not None and t - run.door_last >= 1 / DOOR_FPS]
+                for run, _ in work:
+                    run.door_frame, run.door_last = None, t
+            if not work or self.engine is None:
+                self._stop.wait(0.02)
+                continue
+            for run, (frame, now) in work:
+                try:
+                    people = self.engine.detect_people(frame)
+                except Exception:  # a bad frame must not stop counting on every door
+                    log.exception("Door counting failed on %s", run.camera_name)
+                    continue
+                height, width = frame.shape[:2]
+                for c in run.doors:
+                    c.update(now, people, width, height)
 
     def _apply_focus(self, focus: int | None) -> None:
         """In focus mode, let go of the paused cameras' videos (they stop decoding once nobody
@@ -130,7 +190,7 @@ class DetectionService:
             focusing = focus is not None and focus in self._runs
             for run in self._runs.values():
                 # Counting cameras keep their video: a missed frame is a missed bag.
-                if focusing and run.camera_id != focus and not run.counters:
+                if focusing and run.camera_id != focus and not run.always_on:
                     self._let_go(run)
                 else:
                     self._hold(run)
@@ -169,7 +229,7 @@ class DetectionService:
                     "persons": len(r.latest.persons) if r.latest else 0,
                     "observations": dict(r.observations),
                     "error": r.error,
-                    "paused": focus is not None and focus in self._runs and r.camera_id != focus,
+                    "paused": focus is not None and focus in self._runs and r.camera_id != focus and not r.bay_counting,
                 }
                 for r in self._runs.values()
             ]
@@ -257,17 +317,38 @@ class DetectionService:
     def _update_counters(self, run: CameraRun) -> None:
         """One counter per counting zone of the camera's counting rules (e.g. bag_count on packing
         lines). A zone that didn't change keeps its counter, so the running total survives."""
-        rules = [ALL_ZONE_RULES[c] for c in run.config.checks if c in ALL_ZONE_RULES and ALL_ZONE_RULES[c].counts]
+        counting = [ALL_ZONE_RULES[c] for c in run.config.checks if c in ALL_ZONE_RULES and ALL_ZONE_RULES[c].counts]
+        rules = [r for r in counting if r.counts_by == "line"]
         wanted = [z for z in run.zones if any(z.zone_type in group for r in rules for group in r.zone_types)]
         old = {c.zone: c for c in run.counters}
         run.counters = [old.get(z) or LineCounter(z) for z in wanted]
         run.count_kind = rules[0].counts if rules else None
+        # Bus doors: one counter per doorway zone, counting both ways; each direction saved if its rule is on.
+        door_rules = [r for r in counting if r.counts_by == "door"]
+        door_zones = [z for z in run.zones if any(z.zone_type in group for r in door_rules for group in r.zone_types)]
+        old_doors = {c.zone: c for c in run.doors}
+        run.doors = [old_doors.get(z) or DoorCounter(z) for z in door_zones]
+        run.door_kinds = (
+            next((r.counts for r in door_rules if r.key == "passengers_in"), None),
+            next((r.counts for r in door_rules if r.key == "passengers_out"), None),
+        )
         self._attach_counters(run)
+        run.bay_counting = bool(self._bay_zones(run))
+
+    @staticmethod
+    def _bay_zones(run: CameraRun) -> list[ZoneShape]:
+        """Zones where the camera counts vehicles stopping (e.g. hopper bays for truck_unload)."""
+        rules = [ALL_ZONE_RULES[c] for c in run.config.checks if c in ALL_ZONE_RULES and ALL_ZONE_RULES[c].counts_by == "bay"]
+        return [z for z in run.zones if any(z.zone_type in group for r in rules for group in r.zone_types)]
 
     def _save_counts(self) -> None:
         """Write what the counters counted since last time (they run on the stream threads)."""
         with self._lock:
             pending = [(r.camera_id, r.count_kind, n) for r in self._runs.values() for c in r.counters if (n := c.take_unsaved())]
+            for r in self._runs.values():
+                for c in r.doors:
+                    n_in, n_out = c.take_unsaved()
+                    pending += [(r.camera_id, kind, n) for kind, n in zip(r.door_kinds, (n_in, n_out)) if n]
         if not pending:
             return
         with SessionLocal() as db:
@@ -275,6 +356,27 @@ class DetectionService:
                 camera = db.get(Camera, camera_id)
                 if camera is not None and kind:
                     add_count(db, camera, kind, n)
+
+    def doors(self, camera_id: int) -> list[dict]:
+        """The camera's door counters now (passengers boarding / getting off), for the live view."""
+        with self._lock:
+            run = self._runs.get(camera_id)
+            if run is None:
+                return []
+            on_in, on_out = run.door_kinds
+            return [{**c.view(), "counts_in": bool(on_in), "counts_out": bool(on_out)} for c in run.doors]
+
+    def driver(self, camera_id: int) -> dict | None:
+        """The driver's face state in the latest analysis (drowsiness rule), for the live view."""
+        with self._lock:
+            run = self._runs.get(camera_id)
+            return dict(run.latest_driver) if run and run.latest_driver else None
+
+    def bays(self, camera_id: int) -> tuple[list[Vehicle], list[dict]]:
+        """Trucks seen in the latest analysis, and each hopper bay's state, for the live view."""
+        with self._lock:
+            run = self._runs.get(camera_id)
+            return (list(run.latest_vehicles), list(run.latest_bays)) if run else ([], [])
 
     def counters(self, camera_id: int) -> list[dict]:
         """The camera's counting lines now, for the live view."""
@@ -316,10 +418,13 @@ class DetectionService:
         self._apply_focus(focus)
         with self._lock:
             if focus is not None and focus in self._runs:
-                # Focus mode: only the watched camera, as often as the GPU allows.
+                # Focus mode: the watched camera, as often as the GPU allows; others pause, except
+                # the ones counting trucks (at their usual pace).
                 run = self._runs[focus]
                 interval = min(run.config.interval_s, FOCUS_INTERVAL_S)
                 due = [run] if time.monotonic() - run.last_run >= interval else []
+                due += [r for r in self._runs.values()
+                        if r is not run and r.bay_counting and time.monotonic() - r.last_run >= r.config.interval_s]
             else:
                 due = [r for r in self._runs.values() if time.monotonic() - r.last_run >= r.config.interval_s]
         did_work = False
@@ -362,6 +467,50 @@ class DetectionService:
                 run.rule_fired_at[ev.event_type] = now
                 self._record_rule(run, frame, analysis, ev, objects)
 
+        bays = self._bay_zones(run)
+        typing = any(ALL_ZONE_RULES[r].vehicle_types for r in rules)  # e.g. truck_types
+        vehicles, bay_view = [], []
+        if bays or typing:
+            detected = self.engine.detect_vehicles(frame)
+            if typing:
+                self.engine.classify_vehicles(frame, detected)
+            else:
+                for v in detected:
+                    v.kind = None
+            vehicles = detected  # labelling only: every truck is drawn
+        if bays:
+            counted = run.bay_watch.update(now, [v.box for v in detected], bays, analysis.width, analysis.height, cfg.unload_min_s,
+                                           [(v.kind, v.kind_score) for v in detected])
+            bay_view = run.bay_watch.view
+            # Draw only the truck in each bay (not e.g. the hopper itself, sometimes taken for a truck),
+            # with its normal box rather than truck + dust, and the type most frames gave it.
+            score = max((v.score for v in detected), default=0.0)
+            vehicles = [Vehicle("truck", tuple(b["box"]), score, b["kind"]) for b in bay_view if b["box"]]  # (kind_score 0: a vote, not one frame's score)
+            if counted:
+                kind = next(ALL_ZONE_RULES[c].counts for c in cfg.checks if c in ALL_ZONE_RULES and ALL_ZONE_RULES[c].counts_by == "bay")
+                with SessionLocal() as db:
+                    if (camera := db.get(Camera, run.camera_id)) is not None:
+                        add_count(db, camera, kind, len(counted))
+                        for c in counted:
+                            if c.kind:  # also per type, e.g. "trucks:tanker"
+                                add_count(db, camera, f"{kind}:{c.kind}", 1)
+                for c in counted:
+                    log.info("Counted a truck (%s) at %s on %s (still for %ss)", c.kind or "type not labelled", c.zone.name, run.camera_name, c.waited_s)
+
+        # Drowsiness: the driver (the largest person) is watched over time; a phone in use explains eyes down.
+        driver_view = None
+        if any(ALL_ZONE_RULES[r].watches_face for r in rules):
+            driver = max(analysis.persons, key=lambda p: (p.box[2] - p.box[0]) * (p.box[3] - p.box[1]), default=None)
+            face = self.engine.face_signals(frame, driver) if driver else None
+            phone = driver is not None and "driver_phone" in driver.checks and driver.checks["driver_phone"].state == "violation"
+            for ev in run.drowsiness.update(now, face, phone):
+                last = run.rule_fired_at.get("drowsiness")
+                if last is not None and now - last < cfg.cooldown_s:
+                    continue
+                run.rule_fired_at["drowsiness"] = now
+                self._record_drowsy(run, frame, analysis, ev, driver)
+            driver_view = {**run.drowsiness.view, "box": list(driver.box) if driver else None}
+
         fired = []
         observations = {}
         for check in checks:
@@ -377,6 +526,8 @@ class DetectionService:
             run.latest_tables = run.zone_rules.table_view if rules and run.zones else []
             run.latest_intrusions = run.zone_rules.intrusions if rules and run.zones else []
             run.latest_zone_states = run.zone_rules.zone_view if rules and run.zones else []
+            run.latest_vehicles, run.latest_bays = vehicles, bay_view
+            run.latest_driver = driver_view
             run.observations, run.error = observations, None
             run.runs = [t for t in run.runs if now - t <= 5] + [now]
 
@@ -409,6 +560,22 @@ class DetectionService:
                 },
             )
         log.info("Event %s: %s on %s (confidence %s)", event.id, check, run.camera_name, confidence)
+
+    def _record_drowsy(self, run: CameraRun, frame, analysis: Analysis, ev: DrowsyEvent, driver) -> None:
+        with SessionLocal() as db:
+            camera = db.get(Camera, run.camera_id)
+            if camera is None or not get_settings(db).events_enabled:
+                return
+            event = create_event(
+                db,
+                camera=camera,
+                event_type="drowsiness",
+                frame=annotate_driver(frame, analysis, driver.box if driver else None, ev.label),
+                message=ev.message,
+                details={"engine": self.engine.name, "rule": "drowsiness", "signal": ev.kind, "seconds": ev.seconds,
+                         "boxes": [list(driver.box)] if driver else []},
+            )
+        log.info("Event %s: drowsiness (%s) on %s", event.id, ev.kind, run.camera_name)
 
     def _record_rule(self, run: CameraRun, frame, analysis: Analysis, ev: RuleEvent, objects) -> None:
         with SessionLocal() as db:

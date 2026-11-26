@@ -15,6 +15,7 @@ class PersonResult:
     box: Box
     score: float
     checks: dict[str, CheckResult]  # keyed by event type, e.g. "no_mask"
+    head: Box | None = None  # a square around the head (when the face is visible), for the face model
 
 
 @dataclass

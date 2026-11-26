@@ -34,7 +34,7 @@ export async function deleteAllEvents(request: APIRequestContext) {
 /** Start a test from a clean slate: restaurant industry, no events, no cameras, default settings (everything on). */
 export async function resetData(request: APIRequestContext) {
   const headers = await apiToken(request)
-  for (const industry of ['cement', 'restaurant']) {
+  for (const industry of ['bus', 'cement', 'restaurant']) {
     // Lists only show the active industry, so clear each one (ending on restaurant, the default).
     await request.put('/api/industry', { headers, data: { industry } })
     await deleteAllEvents(request)

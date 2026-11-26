@@ -30,7 +30,7 @@ def test_login_page_lists_industries_without_a_login(client):
     r = client.get("/api/industries")
     assert r.status_code == 200
     body = r.json()
-    assert [i["key"] for i in body["industries"]] == ["restaurant", "cement"]
+    assert [i["key"] for i in body["industries"]] == ["restaurant", "cement", "bus"]
     assert body["active"] == "restaurant" and body["locked"] is False
     assert client.get("/api/industry").status_code == 401  # the full profile needs a login
 
@@ -45,7 +45,7 @@ def test_profiles(client, auth):
     c = client.put("/api/industry", headers=auth, json={"industry": "cement"}).json()
     assert c["key"] == "cement" and c["score_label"] == "Safety score"
     assert [(x["key"], x["missing"]) for x in c["ppe_checks"]] == [("no_helmet", "No helmet"), ("no_vest", "No vest")]
-    assert [r["key"] for r in c["zone_rules"]] == ["restricted_area", "conveyor_spillage", "bag_count"] and "Damaged cement bag detection" in c["planned"]
+    assert [r["key"] for r in c["zone_rules"]] == ["restricted_area", "conveyor_spillage", "bag_count", "truck_unload", "truck_types"] and "Damaged cement bag detection" in c["planned"]
     assert "restricted" in [z["key"] for z in c["zone_types"]]
     assert client.put("/api/industry", headers=auth, json={"industry": "bakery"}).status_code == 422
 
@@ -78,7 +78,7 @@ def test_cameras_zones_and_events_stay_in_their_industry(client, test_video):
     assert client.post(f"/api/cameras/{kiln['id']}/zones", headers=auth, json={**zone, "zone_type": "sink"}).status_code == 422
     assert client.post(f"/api/cameras/{kiln['id']}/zones", headers=auth, json={**zone, "zone_type": "restricted"}).status_code == 201
     cfg = client.get(f"/api/detection/cameras/{kiln['id']}/config", headers=auth).json()
-    assert cfg["checks"] == ["no_helmet", "no_vest", "restricted_area", "conveyor_spillage", "bag_count"]
+    assert cfg["checks"] == ["no_helmet", "no_vest", "restricted_area", "conveyor_spillage", "bag_count", "truck_unload"]
     bad = client.put(f"/api/detection/cameras/{kiln['id']}/config", headers=auth, json={"enabled": False, "checks": ["no_mask"]})
     assert bad.status_code == 422
     assert [t["key"] for t in client.get("/api/events/types", headers=auth).json()][:3] == ["no_helmet", "no_vest", "restricted_area"]

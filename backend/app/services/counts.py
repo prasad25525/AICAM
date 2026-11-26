@@ -34,6 +34,19 @@ def totals(db: Session, industry: str, kind: str, start: datetime, end: datetime
     return [(cid, name, int(total)) for cid, name, total in rows]
 
 
+def subkind_totals(db: Session, industry: str, kind: str, start: datetime, end: datetime) -> list[tuple[str, int]]:
+    """Totals of the kind's sub-counts, e.g. "trucks:tanker" -> ("tanker", n), largest first."""
+    prefix = f"{kind}:"
+    rows = db.execute(
+        select(ProductionCount.kind, func.sum(ProductionCount.count))
+        .where(ProductionCount.industry == industry, ProductionCount.kind.startswith(prefix, autoescape=True),
+               ProductionCount.minute >= start, ProductionCount.minute < end)
+        .group_by(ProductionCount.kind)
+        .order_by(func.sum(ProductionCount.count).desc(), ProductionCount.kind)
+    )
+    return [(k[len(prefix):], int(n)) for k, n in rows]
+
+
 def by_hour(db: Session, industry: str, kind: str, start: datetime, end: datetime, offset) -> list[int]:
     """Counts per local hour (0-23) for the period; `offset` = the browser's timedelta from UTC."""
     hours = [0] * 24

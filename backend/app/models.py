@@ -85,6 +85,7 @@ class DetectionConfig(Base):
     handwash_min_s: Mapped[float] = mapped_column(Float, default=20.0, server_default="20")  # a proper hand wash
     wash_valid_min: Mapped[float] = mapped_column(Float, default=30.0, server_default="30")  # a wash counts this long
     table_clear_min: Mapped[float] = mapped_column(Float, default=10.0, server_default="10")  # table left uncleared
+    unload_min_s: Mapped[float] = mapped_column(Float, default=30.0, server_default="30")  # truck still at a hopper this long = one unload
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
     camera: Mapped["Camera"] = relationship()
