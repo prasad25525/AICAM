@@ -85,10 +85,14 @@ CEMENT_DEMOS = [
     ("16_transit_mixer.mp4", "Cement 16 · Transit mixer", "yard", [], ["truck_types"]),
     ("17_flatbed_bags.mp4", "Cement 17 · Flatbed with bags", "yard", [], ["truck_types"]),
     ("18_wheel_loader.mp4", "Cement 18 · Wheel loader", "yard", [], ["truck_types"]),
+    # All five types on one camera: videos 15, 16, 17, 18 and 13 joined (tanker, mixer, flatbed, loader, tipper).
+    ("19_all_trucks.mp4", "Cement 19 · Yard: all truck types", "yard", [], ["truck_types"]),
 ]
+# One-type label cameras every 2 s (see below); camera 19 every second, so each truck is labelled while in view.
+SLOW_LABELS = {"15_bulk_tanker.mp4", "16_transit_mixer.mp4", "17_flatbed_bags.mp4", "18_wheel_loader.mp4"}
 # Phase 2 videos: set up when present, skipped (with a note) until they are added.
 OPTIONAL = {"13_truck_unloading.mp4", "14_truck_passing.mp4", "15_bulk_tanker.mp4", "16_transit_mixer.mp4",
-            "17_flatbed_bags.mp4", "18_wheel_loader.mp4"}
+            "17_flatbed_bags.mp4", "18_wheel_loader.mp4", "19_all_trucks.mp4"}
 
 # Bus fleet: door cameras (passengers boarding / getting off) and driver cameras (seat belt, phone use, drowsiness).
 BUS_DRIVER = ["no_seatbelt", "driver_phone", "drowsiness"]
@@ -218,7 +222,7 @@ def main() -> None:
 
         # Label-only cameras (truck types) every 2 s: labels don't need more, and the laptop's few analyses
         # a second are better spent on the cameras that count (a missed analysis can be a missed truck).
-        timing = {**DEMO_TIMING, "interval_s": 2.0} if checks == ["truck_types"] else DEMO_TIMING
+        timing = {**DEMO_TIMING, "interval_s": 2.0} if file in SLOW_LABELS else DEMO_TIMING
         on = bool(checks) and (only is None or file[:2] in only)
         api.put(f"/detection/cameras/{cid}/config", json={"enabled": on, "checks": checks, **timing}).raise_for_status()
         print(f"Ready: {name:30s} zones: {', '.join(z['name'] for z in zones) or '-':22s} checks: {', '.join(checks)}{'' if on else '  (detection off)'}")

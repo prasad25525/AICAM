@@ -27,6 +27,7 @@ Check **Settings → Record events** and **Pop-up alerts** are ON, or no alerts 
 | Cement 16 · Transit mixer | Box "TRANSIT MIXER …%" | ✅ truck types |
 | Cement 17 · Flatbed with bags | Box "FLATBED …%" | ✅ truck types |
 | Cement 18 · Wheel loader | Box "LOADER …%" | ✅ truck types |
+| Cement 19 · Yard: all truck types | One camera, all five types in turn: "BULK TANKER", "TRANSIT MIXER", "FLATBED", "LOADER", "TIPPER" | ✅ truck types |
 
 Use the **Camera to show** dropdown with **Fast detection** for one camera at a time (about 3 AI checks per second).
 
@@ -65,6 +66,9 @@ hopper, each unload gets the type most frames of that visit agreed on, and the D
 per type. Switch it on per camera ("Truck type labels" in Detection settings; off for new cameras, as it runs
 on every frame). Similar-looking trucks (two tipper models, different companies' trucks) and number plates
 would need training on the plant's own footage.
+Camera 19 shows all five types on one camera: videos 15-18 and 13 joined into one 50 s clip. Checked with the
+app's engine: 83 of 84 labelled frames right (99%). Two of its five parts (loader, tipper) were filmed at other
+spots, so the picture changes there; a real yard camera would show them all against the same background.
 
 Be clear with the audience: these are **clean AI-generated videos**. Real plants (dust, glare, distant
 workers) will score lower until the system is tuned on footage from the actual site.

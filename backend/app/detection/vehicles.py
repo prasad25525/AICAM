@@ -53,6 +53,7 @@ RESHAPED = 0.4  # a box this much wider or narrower than the stopped truck is it
 BAY_EMPTY_S = 15.0  # nothing in the bay this long ends the visit (covers dust hiding the truck)
 LEFT_S = 2.0  # ...or this long, once the truck has been seen driving off
 HOUR_S = 3600.0
+KEEP_TYPE_S = 2.0  # a truck keeps the type it had when last seen whole for this long while it drives out of view
 
 
 @dataclass
@@ -102,6 +103,33 @@ def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
 
 def _width(box: Box) -> float:
     return max(box[2] - box[0], 1)
+
+
+class TypeMemory:
+    """Truck types are only judged on a truck wholly in the picture (half a tanker looks like a tipper). A
+    truck driving out of the picture keeps the type it had when last seen whole, for KEEP_TYPE_S, if it is
+    still near there (its centre within its own width). Not longer: the next truck may come in at the same
+    spot, and a truck entering the picture shows plain "truck" until it is wholly in view."""
+
+    def __init__(self):
+        self._seen: list[tuple[float, Vehicle]] = []  # (when, the truck as last seen whole and typed)
+
+    def apply(self, now: float, vehicles: list[Vehicle]) -> None:
+        self._seen = [(t, v) for t, v in self._seen if now - t <= KEEP_TYPE_S]
+        typed = [v for v in vehicles if v.kind]
+        for v in vehicles:
+            if v.kind or not self._seen:
+                continue
+            cx = (v.box[0] + v.box[2]) / 2
+            near = [(abs(cx - (w.box[0] + w.box[2]) / 2), w) for _, w in self._seen
+                    if abs(cx - (w.box[0] + w.box[2]) / 2) <= max(_width(w.box), _width(v.box))]
+            if near:
+                w = min(near, key=lambda n: n[0])[1]
+                v.kind, v.kind_score = w.kind, w.kind_score
+        if typed:  # newest sightings replace older ones of the same truck (near the same place)
+            kept = [(t, w) for t, w in self._seen
+                    if not any(abs((w.box[0] + w.box[2]) / 2 - (v.box[0] + v.box[2]) / 2) <= _width(w.box) for v in typed)]
+            self._seen = kept + [(now, Vehicle(v.label, v.box, v.score, v.kind, v.kind_score)) for v in typed]
 
 
 class BayWatch:

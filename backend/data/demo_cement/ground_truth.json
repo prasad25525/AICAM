@@ -106,5 +106,16 @@
     "_expect": [],
     "truck_type": "loader",
     "_note": "10 s clip: one vehicle drives side-on across the yard road from left to right."
+  },
+  "19_all_trucks.mp4": {
+    "_expect": [],
+    "truck_types_in_order": [
+      "tanker",
+      "mixer",
+      "flatbed",
+      "loader",
+      "tipper"
+    ],
+    "_note": "50 s: videos 15, 16, 17, 18 and 13 joined, 10 s each (re-encoded MPEG-4). 15-17 are the same yard; 18 and 13 are other spots."
   }
 }

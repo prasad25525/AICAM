@@ -114,3 +114,35 @@ def test_unloads_are_counted_per_type(client, auth, cement, test_video, monkeypa
     t = today()
     assert t["today"] == 3
     assert t["by_type"] == [{"key": "tipper", "label": "Tipper", "count": 2}, {"key": "tanker", "label": "Bulk tanker", "count": 1}]
+
+
+# --- a truck keeps its type while it drives out of the picture -----------------------------
+
+def _v(x0: int, x1: int, kind=None):
+    from app.detection.vehicles import Vehicle
+
+    return Vehicle("truck", (x0, 300, x1, 700), 0.9, kind, 0.95 if kind else 0.0)
+
+
+def test_a_truck_keeps_its_type_while_it_drives_out_of_view():
+    from app.detection.vehicles import TypeMemory
+
+    m = TypeMemory()
+    whole = [_v(400, 900, "tanker")]
+    m.apply(0.0, whole)
+    leaving = [_v(600, 1000)]  # cut by the right edge: not judged, so no type of its own
+    m.apply(1.0, leaving)
+    assert leaving[0].kind == "tanker" and leaving[0].kind_score == 0.95
+    gone_long = [_v(850, 1000)]
+    m.apply(3.5, gone_long)  # more than KEEP_TYPE_S after it was last seen whole: plain "truck" again
+    assert gone_long[0].kind is None
+
+
+def test_a_truck_coming_in_does_not_take_another_trucks_type():
+    from app.detection.vehicles import TypeMemory
+
+    m = TypeMemory()
+    m.apply(0.0, [_v(400, 900, "tanker")])
+    entering = [_v(0, 150)]  # a new truck at the other edge, while the tanker is still in view
+    m.apply(0.5, entering + [_v(420, 920, "tanker")])
+    assert entering[0].kind is None

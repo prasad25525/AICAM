@@ -22,7 +22,7 @@ from app.detection.tracking import Tracker
 from app.detection.types import Analysis
 from app.detection.doors import DoorCounter
 from app.detection.drowsiness import DrowsinessMonitor, DrowsyEvent
-from app.detection.vehicles import BayWatch, Vehicle
+from app.detection.vehicles import BayWatch, TypeMemory, Vehicle
 from app.detection.zone_rules import RuleEvent, RuleParams, ZoneRuleEngine
 from app.detection.zones import ZoneShape, zone_for_person
 from app.industries import ALL_PPE_CHECKS, ALL_ZONE_RULES
@@ -71,6 +71,7 @@ class CameraRun:
     count_kind: str | None = None
     # Trucks unloading at hopper bays: counted on the analysed frames (trucks stand still for minutes).
     bay_watch: BayWatch = field(default_factory=BayWatch)
+    type_memory: TypeMemory = field(default_factory=TypeMemory)  # a truck keeps its type while driving out of view
     bay_counting: bool = False  # the camera counts trucks: keeps running in focus mode, a missed truck is a missed count
     latest_vehicles: list[Vehicle] = field(default_factory=list)
     latest_bays: list[dict] = field(default_factory=list)
@@ -474,6 +475,7 @@ class DetectionService:
             detected = self.engine.detect_vehicles(frame)
             if typing:
                 self.engine.classify_vehicles(frame, detected)
+                run.type_memory.apply(now, detected)
             else:
                 for v in detected:
                     v.kind = None
