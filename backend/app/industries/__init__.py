@@ -57,6 +57,12 @@ class ZoneRule:
     # Labelling vehicles by type (no zone needed): each vehicle wholly in the picture gets the type
     # whose prompts match its crop best (see PPEEngine.classify_vehicles).
     vehicle_types: tuple[VehicleType, ...] = ()
+    # Things the vehicle detector sometimes takes for a truck (a guard booth, the hopper): when one of these
+    # prompts matches a "truck" best, it isn't drawn.
+    not_vehicle: tuple[str, ...] = ()
+    # Views that show no type (a bare cab seen from the front): when one of these matches best, the truck is
+    # drawn as plain "truck" rather than guessed.
+    no_type: tuple[str, ...] = ()
     # Switched on for new cameras? Off for rules that need no zone but cost GPU time on every frame.
     on_by_default: bool = True
     # Watches the driver's face (no zone): drowsiness from eye closure, yawning and nodding (detection/drowsiness.py).
@@ -137,6 +143,8 @@ ALL_EVENT_TYPES: dict[str, EventType] = _merge("event_types")
 ALL_PPE_CHECKS: dict[str, PPECheck] = _merge("ppe_checks")
 ALL_ZONE_RULES: dict[str, ZoneRule] = _merge("zone_rules")
 VEHICLE_TYPES: dict[str, VehicleType] = {t.key: t for r in ALL_ZONE_RULES.values() for t in r.vehicle_types}
+NOT_VEHICLE: tuple[str, ...] = tuple(p for r in ALL_ZONE_RULES.values() for p in r.not_vehicle)
+NO_TYPE: tuple[str, ...] = tuple(p for r in ALL_ZONE_RULES.values() for p in r.no_type)
 
 
 def get_industry(key: str | None) -> Industry:

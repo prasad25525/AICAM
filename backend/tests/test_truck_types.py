@@ -15,7 +15,8 @@ from tests.test_truck_unload import BAY, H, MIN, W, truck
 def test_cement_offers_truck_types_without_a_zone():
     rule = next(r for r in get_industry("cement").zone_rules if r.key == "truck_types")
     assert rule.zone_types == () and not rule.counts
-    assert list(VEHICLE_TYPES) == ["tipper", "tanker", "mixer", "flatbed", "loader"]
+    assert list(VEHICLE_TYPES) == ["tipper", "tanker", "mixer", "flatbed", "loader", "oil_tanker"]
+    assert VEHICLE_TYPES["oil_tanker"].label == "Oil tanker" and rule.not_vehicle  # e.g. a guard booth
     assert VEHICLE_TYPES["tanker"].label == "Bulk tanker" and all(t.prompts for t in VEHICLE_TYPES.values())
 
 
@@ -61,8 +62,10 @@ def cement(client, auth):
 
 def test_labels_every_truck_wholly_in_the_picture(client, auth, cement, test_video, monkeypatch):
     cam = client.post("/api/cameras", headers=auth, json={"name": "Yard road", "source_url": test_video, "area": "yard"}).json()
-    # No zone needed. One tanker in the middle; a mixer half out of the picture (left edge): not labelled.
-    monkeypatch.setattr(settings, "fake_vehicles", [[0.3, 0.3, 0.7, 0.9, "tanker"], [0.0, 0.3, 0.2, 0.9, "mixer"]])
+    # No zone needed. One tanker in the middle; a mixer half out of the picture (left edge): not labelled;
+    # a guard booth the detector took for a truck: not drawn.
+    monkeypatch.setattr(settings, "fake_vehicles", [[0.3, 0.3, 0.7, 0.9, "tanker"], [0.0, 0.3, 0.2, 0.9, "mixer"],
+                                                    [0.75, 0.4, 0.95, 0.7, "not_vehicle"]])
     r = client.put(f"/api/detection/cameras/{cam['id']}/config", headers=auth, json={"enabled": True, "checks": ["truck_types"], "interval_s": 0.2})
     assert r.status_code == 200, r.text
     latest = lambda: client.get(f"/api/detection/cameras/{cam['id']}/latest", headers=auth)  # noqa: E731
@@ -70,6 +73,7 @@ def test_labels_every_truck_wholly_in_the_picture(client, auth, cement, test_vid
     out = latest().json()
     by_kind = {v["kind"]: v for v in out["vehicles"]}
     assert set(by_kind) == {"tanker", None} and out["bays"] == []
+    assert len(out["vehicles"]) == 2  # the guard booth is not drawn
     assert by_kind["tanker"]["kind_label"] == "Bulk tanker" and by_kind["tanker"]["kind_score"] == 0.9
     assert by_kind[None]["kind_label"] is None and by_kind[None]["label"] == "truck"
     assert client.get("/api/events", headers=auth).json()["total"] == 0  # labels never raise alerts
@@ -129,12 +133,12 @@ def test_a_truck_keeps_its_type_while_it_drives_out_of_view():
 
     m = TypeMemory()
     whole = [_v(400, 900, "tanker")]
-    m.apply(0.0, whole)
+    m.apply(0.0, whole, 1000)
     leaving = [_v(600, 1000)]  # cut by the right edge: not judged, so no type of its own
-    m.apply(1.0, leaving)
+    m.apply(1.0, leaving, 1000)
     assert leaving[0].kind == "tanker" and leaving[0].kind_score == 0.95
     gone_long = [_v(850, 1000)]
-    m.apply(3.5, gone_long)  # more than KEEP_TYPE_S after it was last seen whole: plain "truck" again
+    m.apply(3.5, gone_long, 1000)  # more than KEEP_TYPE_S after it was last seen whole: plain "truck" again
     assert gone_long[0].kind is None
 
 
@@ -142,7 +146,19 @@ def test_a_truck_coming_in_does_not_take_another_trucks_type():
     from app.detection.vehicles import TypeMemory
 
     m = TypeMemory()
-    m.apply(0.0, [_v(400, 900, "tanker")])
+    m.apply(0.0, [_v(400, 900, "tanker")], 1000)
     entering = [_v(0, 150)]  # a new truck at the other edge, while the tanker is still in view
-    m.apply(0.5, entering + [_v(420, 920, "tanker")])
+    m.apply(0.5, entering + [_v(420, 920, "tanker")], 1000)
     assert entering[0].kind is None
+
+
+def test_a_truck_queued_behind_another_does_not_take_its_type():
+    """At a gate, trucks drive in one behind the other at the same left-right spot. A truck wholly in
+    view that the model is unsure of stays plain "truck"; it does not take the oil tanker's type."""
+    from app.detection.vehicles import TypeMemory
+
+    m = TypeMemory()
+    m.apply(0.0, [_v(450, 650, "oil_tanker")], 1000)
+    tipper_in_front = _v(400, 700)  # wholly in view, unsure: no type of its own
+    m.apply(0.25, [tipper_in_front, _v(450, 650, "oil_tanker")], 1000)
+    assert tipper_in_front.kind is None

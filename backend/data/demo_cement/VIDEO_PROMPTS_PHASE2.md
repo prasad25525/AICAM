@@ -121,3 +121,31 @@ Silent, ordinary CCTV surveillance camera recording, not cinematic, plain everyd
 - Make 15 first; if your tool allows image-to-video, start the others from 15's empty-road first frame so all four show the same spot.
 - **The vehicle turns into another type halfway** (tanker becomes a tipper, the mixer drum disappears): regenerate; that frame would teach the wrong answer.
 - If a clip is short, it is fine for the vehicle to start already in the picture, as long as it is whole and side-on for at least 3-4 seconds.
+
+---
+
+# Several vehicles at once (videos 20-21)
+
+The client wants several trucks in the picture **at the same time**, including **oil (fuel) tankers**, at the
+entry gate and in an open yard. Use the first NEGATIVE PROMPT above, plus:
+`vehicles merging into each other, vehicles changing shape or type, vehicles appearing or disappearing, vehicles driving through each other, collision`.
+
+Video tools find several different vehicles hard: if the result is messy, ask for 3 vehicles instead of 4-5,
+or regenerate. Every vehicle should be **wholly in the picture** for at least 3-4 seconds; some overlap is fine
+(that is what a real yard looks like).
+
+## 20 — Entry gate, a line of trucks coming in (`20_gate_trucks.mp4`)
+```
+Silent, ordinary CCTV surveillance camera recording, not cinematic, plain everyday footage with no music and no sound. The camera is fixed high on a steel pole; the camera never moves. No readable text anywhere, no readable number plates, no logos. The entry gate of a typical Indian cement plant in daylight: an open sliding gate with a raised red-and-white boom barrier and a small security cabin on the right, a straight concrete road running from the bottom of the picture through the gate into the plant, grey silos and steel structures in the distance. The camera looks down the road from above, about 15 metres inside the gate, seeing the whole width of the road. A line of four different trucks drives slowly in through the gate one behind the other, a few metres apart, coming towards the camera and passing out of the bottom of the picture, so that two or three of them are in view at the same time: first an orange tipper dump truck loaded with grey rocks, then a fuel tanker truck carrying oil: a long, polished silver cylindrical tank with an oval cross-section, a red stripe along its side, a ladder and a railed walkway on top, then a white bulk cement tanker: a large round white powder tank on the trailer, tilted slightly upwards at the back, then a concrete transit mixer truck with a striped mixing drum. Each truck keeps the same shape and colour the whole time. One continuous shot, slow steady driving speed.
+```
+
+## 21 — Open yard, several vehicles at once (`21_yard_trucks.mp4`)
+```
+Silent, ordinary CCTV surveillance camera recording, not cinematic, plain everyday footage with no music and no sound. The camera is fixed high on a steel pole; the camera never moves. No readable text anywhere, no readable number plates, no logos. A wide, open, dusty concrete yard inside a typical Indian cement plant in daylight, seen from above at about 40 degrees, grey silos and a conveyor gallery in the background, no people. Five different vehicles are in the picture at the same time, well apart from each other: a fuel tanker truck carrying oil: a long, polished silver cylindrical tank with an oval cross-section, a red stripe along its side, a ladder and a railed walkway on top is parked on the left; a blue flatbed lorry stacked with grey cement bags is parked in the middle at the back; an orange tipper dump truck loaded with grey rocks drives slowly from right to left across the front; a white bulk cement tanker: a large round white powder tank on the trailer, tilted slightly upwards at the back drives slowly from left to right behind it; a yellow wheel loader with its bucket held low stands on the right. All five stay in view and keep the same shape and colour the whole time. One continuous shot.
+```
+
+### Tips for 20-21
+- **The oil tanker must look different from the cement tanker:** silver, oval, red stripe, walkway on top (oil) vs
+  white, round, tilted (cement). If the tool makes them look the same, regenerate; that is the test.
+- **Short clips:** 3 vehicles is enough; keep the oil tanker and the cement tanker among them.
+- Image-to-video from a still of an empty gate or yard helps the tool keep the scene steady.

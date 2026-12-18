@@ -53,6 +53,9 @@ RESHAPED = 0.4  # a box this much wider or narrower than the stopped truck is it
 BAY_EMPTY_S = 15.0  # nothing in the bay this long ends the visit (covers dust hiding the truck)
 LEFT_S = 2.0  # ...or this long, once the truck has been seen driving off
 HOUR_S = 3600.0
+# Truck types are only judged on a truck wholly in the picture: half a tanker or mixer entering the
+# view looks like a tipper (demo videos: 97% right when whole, 76-94% when cut by the edge).
+EDGE_MARGIN = 0.01  # of the picture width
 KEEP_TYPE_S = 2.0  # a truck keeps the type it had when last seen whole for this long while it drives out of view
 
 
@@ -63,6 +66,7 @@ class Vehicle:
     score: float = 0.0
     kind: str | None = None  # its type (e.g. "tanker") when the truck_types rule is on and it is wholly in view
     kind_score: float = 0.0
+    not_vehicle: bool = False  # the type check says it isn't a vehicle at all (e.g. a guard booth): not drawn
 
 
 @dataclass
@@ -101,6 +105,10 @@ def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
     return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
 
 
+def cut_by_edge(box, width: int) -> bool:
+    return box[0] <= EDGE_MARGIN * width or box[2] >= (1 - EDGE_MARGIN) * width
+
+
 def _width(box: Box) -> float:
     return max(box[2] - box[0], 1)
 
@@ -109,16 +117,18 @@ class TypeMemory:
     """Truck types are only judged on a truck wholly in the picture (half a tanker looks like a tipper). A
     truck driving out of the picture keeps the type it had when last seen whole, for KEEP_TYPE_S, if it is
     still near there (its centre within its own width). Not longer: the next truck may come in at the same
-    spot, and a truck entering the picture shows plain "truck" until it is wholly in view."""
+    spot, and a truck entering the picture shows plain "truck" until it is wholly in view. Only trucks cut by
+    the edge take a remembered type: one wholly in view that the model is unsure of stays plain "truck" (at a
+    gate, trucks queue one behind the other at the same left-right spot, so a nearby type isn't theirs)."""
 
     def __init__(self):
         self._seen: list[tuple[float, Vehicle]] = []  # (when, the truck as last seen whole and typed)
 
-    def apply(self, now: float, vehicles: list[Vehicle]) -> None:
+    def apply(self, now: float, vehicles: list[Vehicle], width: int) -> None:
         self._seen = [(t, v) for t, v in self._seen if now - t <= KEEP_TYPE_S]
         typed = [v for v in vehicles if v.kind]
         for v in vehicles:
-            if v.kind or not self._seen:
+            if v.kind or not self._seen or not cut_by_edge(v.box, width):
                 continue
             cx = (v.box[0] + v.box[2]) / 2
             near = [(abs(cx - (w.box[0] + w.box[2]) / 2), w) for _, w in self._seen

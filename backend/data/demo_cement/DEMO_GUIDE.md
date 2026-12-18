@@ -27,6 +27,8 @@ Check **Settings → Record events** and **Pop-up alerts** are ON, or no alerts 
 | Cement 16 · Transit mixer | Box "TRANSIT MIXER …%" | ✅ truck types |
 | Cement 17 · Flatbed with bags | Box "FLATBED …%" | ✅ truck types |
 | Cement 18 · Wheel loader | Box "LOADER …%" | ✅ truck types |
+| Cement 20 · Gate: trucks coming in | Several trucks in view at once, each with its own label: "TIPPER", "OIL TANKER", "TRANSIT MIXER"; the guard booth isn't drawn | ✅ truck types |
+| Cement 21 · Yard: several vehicles | Oil tanker, cement tanker, flatbed and tipper labelled at the same time | ✅ truck types |
 | Cement 19 · Yard: all truck types | One camera, all five types in turn: "BULK TANKER", "TRANSIT MIXER", "FLATBED", "LOADER", "TIPPER" | ✅ truck types |
 
 Use the **Camera to show** dropdown with **Fast detection** for one camera at a time (about 3 AI checks per second).
@@ -66,6 +68,11 @@ hopper, each unload gets the type most frames of that visit agreed on, and the D
 per type. Switch it on per camera ("Truck type labels" in Detection settings; off for new cameras, as it runs
 on every frame). Similar-looking trucks (two tipper models, different companies' trucks) and number plates
 would need training on the plant's own footage.
+Several vehicles at once (cameras 20, 21), with a sixth type, **oil tanker** (silver tank, red stripe), told apart
+from the white bulk cement tanker: 1 wrong of about 48 labels, checked by eye per truck (a tipper seen exactly
+head-on at the gate, called "flatbed" for one frame). The detector takes the guard booth for a truck; a
+"not a vehicle" check drops it. Trucks far away (under 8% of the picture width) or not clearly one type show
+plain "TRUCK". Single-truck videos 13, 15-18 with these rules: 83 of 83 labelled frames right.
 Camera 19 shows all five types on one camera: videos 15-18 and 13 joined into one 50 s clip. Checked with the
 app's engine: 83 of 84 labelled frames right (99%). Two of its five parts (loader, tipper) were filmed at other
 spots, so the picture changes there; a real yard camera would show them all against the same background.

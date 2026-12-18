@@ -10,10 +10,10 @@ import numpy as np
 from app.detection.drowsiness import FaceSignals
 from app.detection.regions import head_square, regions_for
 from app.detection.types import Analysis, CheckResult, PersonResult, state_from_probability
-from app.detection.vehicles import Vehicle
+from app.detection.vehicles import Vehicle, cut_by_edge
 from app.detection.zone_rules import TableObject
 from app.detection.zones import ZoneShape, point_in_zone
-from app.industries import ALL_PPE_CHECKS, ALL_ZONE_RULES, VEHICLE_TYPES
+from app.industries import ALL_PPE_CHECKS, ALL_ZONE_RULES, NO_TYPE, NOT_VEHICLE, VEHICLE_TYPES
 
 MAX_PERSONS = 6
 PERSON_CONF = 0.4
@@ -30,10 +30,11 @@ CROP_MARGIN = 0.08  # widen each table crop a little so items on the edge aren't
 VEHICLE_WEIGHTS = "yolo11s.pt"
 VEHICLE_CLASSES = {"truck", "bus"}
 VEHICLE_CONF = 0.35
-# Truck types are only judged on a truck wholly in the picture: half a tanker or mixer entering the
-# view looks like a tipper (demo videos: 97% right when whole, 76-94% when cut by the edge).
-EDGE_MARGIN = 0.01  # of the picture width
 VEHICLE_CROP_MARGIN = 0.05
+# A type is only given when the model is sure enough and the truck big enough to judge; otherwise plain
+# "truck" (demo videos 20-21: far-away and half-hidden trucks got unsure, often wrong, guesses).
+VEHICLE_KIND_MIN_P = 0.6
+VEHICLE_KIND_MIN_WIDTH = 0.08  # of the picture width
 # Passenger counting at bus doors: a small person detector on every video frame of a door camera.
 PEOPLE_WEIGHTS = "yolo11n.pt"
 PEOPLE_CONF = 0.4
@@ -41,9 +42,6 @@ PEOPLE_CONF = 0.4
 FACE_MODEL = "face_landmarker.task"
 FACE_CROP_PX = 384
 
-
-def cut_by_edge(box, width: int) -> bool:
-    return box[0] <= EDGE_MARGIN * width or box[2] >= (1 - EDGE_MARGIN) * width
 
 # For each check: prompts describing the item worn vs. not worn (from the industry packs). The
 # best-matching prompt on each side is compared, giving P(item present) = sigmoid(best_worn - best_not_worn).
@@ -110,9 +108,13 @@ class PPEEngine:
         self._text = self._embed_texts(texts)
         self._zone_text = self._embed_texts(zone_texts) if zone_texts else None
         # Vehicle types: every prompt, and which type it belongs to.
-        self._vehicle_kinds = list(VEHICLE_TYPES)
-        self._vehicle_owner = np.array([self._vehicle_kinds.index(t.key) for t in VEHICLE_TYPES.values() for _ in t.prompts])
-        self._vehicle_text = self._embed_texts([p for t in VEHICLE_TYPES.values() for p in t.prompts]) if VEHICLE_TYPES else None
+        # ...plus "no type to tell" (a bare cab seen from the front) and "not a vehicle" (a guard booth the
+        # detector took for a truck).
+        self._vehicle_kinds = list(VEHICLE_TYPES) + (["?"] if NO_TYPE else []) + ([None] if NOT_VEHICLE else [])
+        prompts = ([(k, p) for k, t in VEHICLE_TYPES.items() for p in t.prompts] + [("?", p) for p in NO_TYPE]
+                   + [(None, p) for p in NOT_VEHICLE])
+        self._vehicle_owner = np.array([self._vehicle_kinds.index(k) for k, _ in prompts])
+        self._vehicle_text = self._embed_texts([p for _, p in prompts]) if VEHICLE_TYPES else None
         self._scale = float(self.siglip.logit_scale.exp())  # SigLIP's learned temperature
 
         self.analyze(np.zeros((240, 320, 3), np.uint8), list(PROMPTS), 0.6, 0.3)  # warm-up (first CUDA call is slow)
@@ -300,7 +302,8 @@ class PPEEngine:
 
     def classify_vehicles(self, frame: np.ndarray, vehicles: list[Vehicle]) -> None:
         """Set each vehicle's type (kind, kind_score): its crop against every type's prompts, the best
-        prompt per type, softmax across types. Vehicles cut by the picture's edge stay unlabelled."""
+        prompt per type, softmax across types. Vehicles cut by the picture's edge, too small, or not clearly
+        one type stay unlabelled; ones that look most like "not a vehicle" are marked so."""
         height, width = frame.shape[:2]
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         todo, crops = [], []
@@ -322,7 +325,11 @@ class PPEEngine:
             per_kind = np.array([row[self._vehicle_owner == k].max() for k in range(len(self._vehicle_kinds))]) * self._scale
             p = np.exp(per_kind - per_kind.max())
             p /= p.sum()
-            v.kind, v.kind_score = self._vehicle_kinds[int(p.argmax())], float(p.max())
+            kind, score = self._vehicle_kinds[int(p.argmax())], float(p.max())
+            if kind is None:
+                v.not_vehicle = True
+            elif kind != "?" and score >= VEHICLE_KIND_MIN_P and (v.box[2] - v.box[0]) >= VEHICLE_KIND_MIN_WIDTH * width:
+                v.kind, v.kind_score = kind, score
 
 
 class FakeEngine:
@@ -346,13 +353,20 @@ class FakeEngine:
 
     def detect_vehicles(self, frame: np.ndarray) -> list[Vehicle]:
         """The trucks in AICAM_FAKE_VEHICLES (read on every call, so a test can drive them in and out).
-        An optional fifth value is the truck's type, e.g. [0.4, 0.3, 0.8, 0.9, "tanker"]."""
+        An optional fifth value is the truck's type, e.g. [0.4, 0.3, 0.8, 0.9, "tanker"], or "not_vehicle"
+        for something the detector took for a truck (e.g. a guard booth)."""
         from app.config import settings
 
         h, w = frame.shape[:2]
-        return [Vehicle("truck", (int(v[0] * w), int(v[1] * h), int(v[2] * w), int(v[3] * h)), 0.9,
-                        str(v[4]) if len(v) > 4 else None, 0.9 if len(v) > 4 else 0.0)
-                for v in settings.fake_vehicles]
+        out = []
+        for v in settings.fake_vehicles:
+            kind = str(v[4]) if len(v) > 4 else None
+            box = (int(v[0] * w), int(v[1] * h), int(v[2] * w), int(v[3] * h))
+            if kind == "not_vehicle":
+                out.append(Vehicle("truck", box, 0.9, not_vehicle=True))
+            else:
+                out.append(Vehicle("truck", box, 0.9, kind, 0.9 if kind else 0.0))
+        return out
 
     def detect_people(self, frame: np.ndarray) -> list[tuple[int, int, int, int]]:
         """AICAM_FAKE_PEOPLE: boxes as fractions (read on every call, so a test can walk someone through a door)."""

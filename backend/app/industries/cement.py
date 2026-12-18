@@ -4,7 +4,7 @@ Detection ready now: safety helmet and vest (same pose + image-prompt method as 
 restricted-area entry (zones + person tracking), conveyor spillage (image prompts on the floor
 zone under the belt), bag counting (a counting line on the packing belt, every frame) and trucks
 unloading at the crusher hopper (vehicle detector + a timer per hopper bay zone), truck types
-(image prompts on each truck's crop: tipper, bulk tanker, transit mixer, flatbed, loader). The other
+(image prompts on each truck's crop: tipper, bulk tanker, transit mixer, flatbed, loader, oil tanker). The other
 use cases are in the event catalogue (so test events and reports work) and listed as planned until
 their detectors are built.
 """
@@ -61,16 +61,27 @@ CEMENT = Industry(
             counts="trucks", counts_by="bay",
         ),
         # Labels, never alerts: the type of every truck wholly in the picture; with truck_unload, each
-        # unload is also counted per type. Prompts checked on demo videos 13 and 15-18: 97% of frames right.
+        # unload is also counted per type. Prompts checked on demo videos 13 and 15-18 (one truck each: 97% of
+        # frames right) and 20-21 (several at once, at the gate and in the open: 1 wrong of about 48 labels, a
+        # tipper seen exactly head-on). "Front of" prompts: trucks driving straight at a gate camera.
         ZoneRule(
             "truck_types", "Truck type labels", "Labels every truck in the picture", (), on_by_default=False,
             vehicle_types=(
-                VehicleType("tipper", "Tipper", ("a photo of a dump truck", "a photo of a tipper truck with an open steel dump body", "a dump truck tipping rocks")),
-                VehicleType("tanker", "Bulk tanker", ("a photo of a bulk cement tanker truck", "a photo of a truck with a large round white powder tank")),
-                VehicleType("mixer", "Transit mixer", ("a photo of a concrete mixer truck", "a photo of a truck with a rotating striped mixing drum")),
+                VehicleType("tipper", "Tipper", ("a photo of a dump truck", "a photo of a tipper truck with an open steel dump body", "a dump truck tipping rocks",
+                                                 "a photo of the front of a dump truck with rocks heaped above its cab")),
+                VehicleType("tanker", "Bulk tanker", ("a photo of a bulk cement tanker truck", "a photo of a truck with a large round white powder tank",
+                                                      "a photo of the front of a white bulk cement tanker truck")),
+                VehicleType("mixer", "Transit mixer", ("a photo of a concrete mixer truck", "a photo of a truck with a rotating striped mixing drum",
+                                                       "a photo of the front of a concrete mixer truck with the drum behind the cab")),
                 VehicleType("flatbed", "Flatbed", ("a photo of a flatbed lorry loaded with cement bags", "a photo of an open truck carrying stacked sacks")),
                 VehicleType("loader", "Loader", ("a photo of a wheel loader", "a photo of a yellow front-end loader with a bucket")),
+                # No "front of" prompt here: it matched plain white cab fronts (a mixer head-on) better than mixers.
+                VehicleType("oil_tanker", "Oil tanker", ("a photo of a fuel tanker truck with a polished silver cylindrical tank",
+                                                         "a photo of an oil tanker lorry with a shiny steel tank and a red stripe")),
             ),
+            not_vehicle=("a photo of a small building with windows", "a photo of a guard booth at a gate", "a photo of an empty concrete road"),
+            # A truck driving straight at a gate camera first shows only its cab: no type can be told from that.
+            no_type=("a photo of the front of a truck cab", "a photo of a lorry seen from the front"),
         ),
     ),
     event_types={

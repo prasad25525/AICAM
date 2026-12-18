@@ -475,11 +475,11 @@ class DetectionService:
             detected = self.engine.detect_vehicles(frame)
             if typing:
                 self.engine.classify_vehicles(frame, detected)
-                run.type_memory.apply(now, detected)
+                run.type_memory.apply(now, detected, frame.shape[1])
             else:
                 for v in detected:
                     v.kind = None
-            vehicles = detected  # labelling only: every truck is drawn
+            vehicles = [v for v in detected if not v.not_vehicle]  # labelling only: every truck is drawn (not a booth)
         if bays:
             counted = run.bay_watch.update(now, [v.box for v in detected], bays, analysis.width, analysis.height, cfg.unload_min_s,
                                            [(v.kind, v.kind_score) for v in detected])

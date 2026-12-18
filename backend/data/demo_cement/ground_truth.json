@@ -117,5 +117,26 @@
       "tipper"
     ],
     "_note": "50 s: videos 15, 16, 17, 18 and 13 joined, 10 s each (re-encoded MPEG-4). 15-17 are the same yard; 18 and 13 are other spots."
+  },
+  "20_gate_trucks.mp4": {
+    "_expect": [],
+    "vehicles": [
+      "tipper",
+      "oil_tanker",
+      "mixer",
+      "mixer"
+    ],
+    "_note": "10 s (Gemini): trucks come in through the gate towards the camera, 2-3 in view at once; another mixer drives across at the back; the guard booth is not a vehicle."
+  },
+  "21_yard_trucks.mp4": {
+    "_expect": [],
+    "vehicles": [
+      "oil_tanker",
+      "flatbed",
+      "tipper",
+      "tanker",
+      "loader"
+    ],
+    "_note": "10 s (Gemini): open area inside the gate, several vehicles at once: oil tanker parked left, flatbed at the back, tipper driving out, bulk cement tanker driving in, loader far back (too small to type)."
   }
 }

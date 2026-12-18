@@ -87,12 +87,15 @@ CEMENT_DEMOS = [
     ("18_wheel_loader.mp4", "Cement 18 · Wheel loader", "yard", [], ["truck_types"]),
     # All five types on one camera: videos 15, 16, 17, 18 and 13 joined (tanker, mixer, flatbed, loader, tipper).
     ("19_all_trucks.mp4", "Cement 19 · Yard: all truck types", "yard", [], ["truck_types"]),
+    # Several vehicles in view at once, oil tankers among them: at the entry gate, and in the open area inside it.
+    ("20_gate_trucks.mp4", "Cement 20 · Gate: trucks coming in", "yard", [], ["truck_types"]),
+    ("21_yard_trucks.mp4", "Cement 21 · Yard: several vehicles", "yard", [], ["truck_types"]),
 ]
 # One-type label cameras every 2 s (see below); camera 19 every second, so each truck is labelled while in view.
 SLOW_LABELS = {"15_bulk_tanker.mp4", "16_transit_mixer.mp4", "17_flatbed_bags.mp4", "18_wheel_loader.mp4"}
 # Phase 2 videos: set up when present, skipped (with a note) until they are added.
 OPTIONAL = {"13_truck_unloading.mp4", "14_truck_passing.mp4", "15_bulk_tanker.mp4", "16_transit_mixer.mp4",
-            "17_flatbed_bags.mp4", "18_wheel_loader.mp4", "19_all_trucks.mp4"}
+            "17_flatbed_bags.mp4", "18_wheel_loader.mp4", "19_all_trucks.mp4", "20_gate_trucks.mp4", "21_yard_trucks.mp4"}
 
 # Bus fleet: door cameras (passengers boarding / getting off) and driver cameras (seat belt, phone use, drowsiness).
 BUS_DRIVER = ["no_seatbelt", "driver_phone", "drowsiness"]
